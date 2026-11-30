@@ -1,6 +1,7 @@
 using System.Text;
 using LinkStudio.Core.Devices;
 using LinkStudio.Core.Protocols;
+using LinkStudio.Core.Protocols.Custom;
 
 namespace LinkStudio.UI.State
 {
@@ -101,12 +102,29 @@ namespace LinkStudio.UI.State
         private int _dashboardActiveTab;
         private double _waveViewStart = 0.0;
         private double _waveViewEnd = 1.0;
+        private IReadOnlyList<CustomProtocolRule> _activeCustomRules = [];
 
         public event Action? EntriesChanged;
         public event Action? RulesChanged;
         public event Action<long>? JumpToEntryRequested;
         public event Action? ConnectionStateChanged;
         public event Action? ProtocolDataChanged;
+        public event Action? CustomRulesChanged;
+
+        public IReadOnlyList<CustomProtocolRule> ActiveCustomRules
+        {
+            get { lock (_gate) { return _activeCustomRules; } }
+        }
+
+        public void SetActiveCustomRules(IReadOnlyList<CustomProtocolRule>? rules)
+        {
+            lock (_gate)
+            {
+                _activeCustomRules = rules is null ? [] : rules.ToArray();
+            }
+
+            CustomRulesChanged?.Invoke();
+        }
 
         public ProtocolFilterMode ProtocolFilter
         {
@@ -144,7 +162,7 @@ namespace LinkStudio.UI.State
 
         public void AddParsedFrame(ParsedFrame frame)
         {
-            const int MaxRecentFrames = 150;
+            const int MaxRecentFrames = 400;
             lock (_gate)
             {
                 _totalParsedCount++;
@@ -235,6 +253,17 @@ namespace LinkStudio.UI.State
                 return _parsedFrames
                     .Where(f => MatchesProtocolFilter(f.ProtocolName, _protocolFilter))
                     .Reverse()
+                    .ToArray();
+            }
+        }
+
+        // 返回按时间正序排列的全部有效解析帧，供自定义画板里的 LogTableWidget 展示完整日志流。
+        public IReadOnlyList<ParsedFrame> GetStructuredLogFramesSnapshot()
+        {
+            lock (_gate)
+            {
+                return _parsedFrames
+                    .Where(f => f.IsValid)
                     .ToArray();
             }
         }

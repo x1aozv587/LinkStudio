@@ -1,3 +1,4 @@
+@using LinkStudio.Core.Protocols.Custom
 @using LinkStudio.Core.Services
 @using LinkStudio.Core.Services.Interfaces
 @using LinkStudio.Core.Workspaces
@@ -95,6 +96,14 @@
                             <span>GNSS 监控模板</span>
                             <span class="ls-suggest-val">天空图 + SNR</span>
                         </button>
+                        <button type="button" class="ls-combobox-option" @onclick="() => CreateWorkspaceAsync(WorkspaceDocument.CreateLoraAtTemplate())">
+                            <span>LoRa AT 监控模板</span>
+                            <span class="ls-suggest-val">文本分隔 + 日志表</span>
+                        </button>
+                        <button type="button" class="ls-combobox-option" @onclick="() => CreateWorkspaceAsync(WorkspaceDocument.CreateBinaryLogTemplate())">
+                            <span>二进制日志助手</span>
+                            <span class="ls-suggest-val">二进制帧 + 波形</span>
+                        </button>
 
                         <div class="ls-create-import-box">
                             <div class="ls-create-import-label">或粘贴 .linkworkspace JSON 导入</div>
@@ -156,7 +165,8 @@
         @if (_activePage == AppPage.CustomWorkspace && ActiveWorkspace is not null)
         {
             <div class="ls-pane">
-                <CustomWorkspaceView Workspace="ActiveWorkspace"
+                <CustomWorkspaceView @key="ActiveWorkspace.Id"
+                                     Workspace="ActiveWorkspace"
                                      OnWorkspaceMutated="ScheduleSaveActiveWorkspace"
                                      OnDeleteWorkspace="DeleteWorkspaceAsync" />
             </div>
@@ -186,6 +196,9 @@
 
     [Inject]
     private IWorkspaceStore WorkspaceStore { get; set; } = default!;
+
+    [Inject]
+    private TerminalSessionHub SessionHub { get; set; } = default!;
 
     [Inject]
     private WorkbenchSettings _settings { get; set; } = default!;
@@ -232,11 +245,35 @@
             var savedWorkspaces = await WorkspaceStore.LoadAllAsync();
             _workspaces.Clear();
             _workspaces.AddRange(savedWorkspaces);
+            SyncAllWorkspaceProtocolRules();
         }
         catch (Exception error)
         {
             Serilog.Log.Warning(error, "加载自定义工作空间列表失败");
         }
+    }
+
+    private void SyncAllWorkspaceProtocolRules()
+    {
+        // 合并所有已保存画板的协议规则（当前画板优先排在前面），
+        // 这样切到其他画板或终端时，原画板的协议解析依然持续运行不丢数据。
+        var merged = new List<CustomProtocolRule>();
+        if (ActiveWorkspace is not null)
+        {
+            merged.AddRange(ActiveWorkspace.ProtocolRules);
+        }
+
+        foreach (var ws in _workspaces)
+        {
+            if (ActiveWorkspace is not null && string.Equals(ws.Id, ActiveWorkspace.Id, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            merged.AddRange(ws.ProtocolRules);
+        }
+
+        SessionHub.SetActiveCustomRules(merged);
     }
 
     private void SelectBuiltInPage(AppPage page)
@@ -250,6 +287,7 @@
         _activeWorkspaceId = workspaceId;
         _activePage = AppPage.CustomWorkspace;
         _isCreateMenuOpen = false;
+        SyncAllWorkspaceProtocolRules();
     }
 
     private void ToggleCreateMenu()
@@ -271,6 +309,7 @@
         _workspaces.Add(doc);
         _activeWorkspaceId = doc.Id;
         _activePage = AppPage.CustomWorkspace;
+        SyncAllWorkspaceProtocolRules();
 
         try
         {
@@ -307,6 +346,7 @@
             return;
         }
 
+        SyncAllWorkspaceProtocolRules();
         _dirtyWorkspace = current;
         _wsSaveDebounceCts?.Cancel();
         _wsSaveDebounceCts?.Dispose();

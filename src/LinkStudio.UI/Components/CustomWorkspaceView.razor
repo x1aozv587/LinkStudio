@@ -1,3 +1,4 @@
+@using LinkStudio.Core.Protocols
 @using LinkStudio.Core.Workspaces
 @implements IAsyncDisposable
 
@@ -57,9 +58,20 @@
                             <span>实时字段表</span>
                             <span class="ls-suggest-val">半宽</span>
                         </button>
+                        <button type="button" class="ls-combobox-option" @onclick="() => AddWidgetAsync(WidgetKind.LogTable)">
+                            <span>自定义日志表</span>
+                            <span class="ls-suggest-val">表头+着色</span>
+                        </button>
                     </div>
                 }
             </div>
+
+            <button type="button"
+                    class="ls-pill-toggle @(_isProtoDrawerOpen || Workspace.ProtocolRules.Count > 0 ? "is-active" : string.Empty)"
+                    title="配置本画板的文本/正则/二进制协议解析规则"
+                    @onclick="() => _isProtoDrawerOpen = !_isProtoDrawerOpen">
+                协议规则@(Workspace.ProtocolRules.Count > 0 ? $" ({Workspace.ProtocolRules.Count})" : string.Empty)
+            </button>
 
             <button type="button"
                     class="ls-pill-toggle @(_isEditing ? "is-active" : string.Empty)"
@@ -100,6 +112,7 @@
                     <button type="button" class="ls-quick-add-btn" @onclick="() => AddWidgetAsync(WidgetKind.Skyplot)">+ GNSS 天空图</button>
                     <button type="button" class="ls-quick-add-btn" @onclick="() => AddWidgetAsync(WidgetKind.SatelliteSnr)">+ 卫星载噪比</button>
                     <button type="button" class="ls-quick-add-btn" @onclick="() => AddWidgetAsync(WidgetKind.FieldTable)">+ 实时字段表</button>
+                    <button type="button" class="ls-quick-add-btn" @onclick="() => AddWidgetAsync(WidgetKind.LogTable)">+ 自定义日志表</button>
                 </div>
             </div>
         }
@@ -168,6 +181,7 @@
                                 case WidgetKind.Waveform:
                                     var state = GetOrCreateWaveState(widget.Id);
                                     <WaveformChartWidget AllSeries="_allSeries"
+                                                         AllFields="_fields"
                                                          PinnedKeys="widget.BoundFields"
                                                          HiddenKeys="state.HiddenKeys"
                                                          ViewStart="state.ViewStart"
@@ -198,7 +212,7 @@
                                                     @if (isKpiSuggestOpen && kpiSuggestions.Count > 0)
                                                     {
                                                         <div class="ls-menu-backdrop" @onclick="CloseKpiSuggest"></div>
-                                                        <div class="ls-field-suggest-menu ls-mono" role="listbox" aria-label="可用数值字段建议">
+                                                        <div class="ls-field-suggest-menu ls-mono" role="listbox" aria-label="可用字段建议">
                                                             @foreach (var item in kpiSuggestions)
                                                             {
                                                                 var suggestKey = item.Key;
@@ -206,7 +220,7 @@
                                                                         class="ls-combobox-option"
                                                                         @onclick="() => AddKpiSuggestionAsync(widget, suggestKey)">
                                                                     <span>@item.Key</span>
-                                                                    <span class="ls-suggest-val">@item.Latest.ToString("F2")@item.Unit</span>
+                                                                    <span class="ls-suggest-val">@item.DisplayValue@item.Unit</span>
                                                                 </button>
                                                             }
                                                         </div>
@@ -235,7 +249,10 @@
                                                 {
                                                     var key = widget.BoundFields[fIdx];
                                                     var color = WaveformChartWidget.Palette[fIdx % WaveformChartWidget.Palette.Length];
-                                                    var kpiSeries = _allSeries.FirstOrDefault(s => string.Equals(s.Key, key, StringComparison.Ordinal));
+                                                        var kpiSeries = _allSeries.FirstOrDefault(s => string.Equals(s.Key, key, StringComparison.Ordinal));
+                                                        var liveField = kpiSeries is null
+                                                            ? _fields.FirstOrDefault(f => string.Equals(f.Key, key, StringComparison.Ordinal))
+                                                            : null;
                                                     <div class="ls-kpi-tile-shell">
                                                         @if (_isEditing)
                                                         {
@@ -251,6 +268,22 @@
                                                         @if (kpiSeries is not null)
                                                         {
                                                             <KpiCardWidget Series="kpiSeries" AccentColor="@color" />
+                                                        }
+                                                        else if (liveField is not null)
+                                                        {
+                                                            <article class="ls-kpi-card" style="--ls-kpi-accent: @color;">
+                                                                <div class="ls-kpi-top">
+                                                                    <span class="ls-kpi-dot"></span>
+                                                                    <span class="ls-kpi-key ls-mono" title="@liveField.Key">@liveField.Key</span>
+                                                                </div>
+                                                                <div class="ls-kpi-text-val ls-mono" title="@liveField.DisplayValue">
+                                                                    @liveField.DisplayValue@liveField.Unit
+                                                                </div>
+                                                                <div class="ls-kpi-foot ls-mono">
+                                                                    <span>×@liveField.UpdateCount</span>
+                                                                    <span>@DateTimeOffset.FromUnixTimeMilliseconds(liveField.LastUpdatedMs).ToLocalTime().ToString("HH:mm:ss")</span>
+                                                                </div>
+                                                            </article>
                                                         }
                                                         else
                                                         {
@@ -284,6 +317,14 @@
                                                       Filter="@widget.FieldFilter"
                                                       FilterChanged="f => OnFieldFilterChangedAsync(widget, f)" />
                                     break;
+
+                                case WidgetKind.LogTable:
+                                    <LogTableWidget Config="widget"
+                                                    Frames="_logFrames"
+                                                    IsEditing="_isEditing"
+                                                    OnConfigChanged="OnWorkspaceMutated"
+                                                    OnOpenProtocolRules="() => _isProtoDrawerOpen = true" />
+                                    break;
                             }
                         </div>
                     </div>
@@ -291,6 +332,11 @@
             </div>
         }
     </div>
+
+    <ProtocolRuleDrawer IsOpen="_isProtoDrawerOpen"
+                        Rules="Workspace.ProtocolRules"
+                        OnRulesChanged="OnProtocolRulesMutatedAsync"
+                        OnClose="() => _isProtoDrawerOpen = false" />
 </div>
 
 @code {
@@ -331,9 +377,11 @@
     private readonly Dictionary<string, string> _kpiDrafts = new(StringComparer.Ordinal);
     private IReadOnlyList<NumericSeriesSnapshot> _allSeries = [];
     private IReadOnlyList<LiveFieldState> _fields = [];
+    private IReadOnlyList<ParsedFrame> _logFrames = [];
     private GnssSummarySnapshot _gnss = new();
     private bool _isEditing;
     private bool _isAddMenuOpen;
+    private bool _isProtoDrawerOpen;
     private string? _activeKpiSuggestWidgetId;
     private string? _exportToast;
     private string? _lastWorkspaceId;
@@ -361,6 +409,7 @@
         {
             _lastWorkspaceId = Workspace.Id;
             _isAddMenuOpen = false;
+            _isProtoDrawerOpen = false;
             _activeKpiSuggestWidgetId = null;
             // 空白画板默认进入编辑态，方便用户直接添组件；已有组件的画板默认进入干净运行态。
             _isEditing = Workspace.Widgets.Count == 0;
@@ -451,8 +500,11 @@
     {
         _allSeries = SessionHub.GetNumericSeriesSnapshot();
         _fields = SessionHub.GetLiveFieldsSnapshot();
+        _logFrames = SessionHub.GetStructuredLogFramesSnapshot();
         _gnss = SessionHub.GetGnssSnapshot();
     }
+
+    private Task OnProtocolRulesMutatedAsync() => OnWorkspaceMutated.InvokeAsync();
 
     private WaveRuntimeState GetOrCreateWaveState(string widgetId)
     {
@@ -605,15 +657,15 @@
 
     private void CloseKpiSuggest() => _activeKpiSuggestWidgetId = null;
 
-    private IReadOnlyList<NumericSeriesSnapshot> GetKpiSuggestions(WidgetConfig widget, string query)
+    private IReadOnlyList<LiveFieldState> GetKpiSuggestions(WidgetConfig widget, string query)
     {
         var existing = new HashSet<string>(widget.BoundFields, StringComparer.Ordinal);
         var q = query.Trim();
-        return _allSeries
-            .Where(s => !existing.Contains(s.Key))
-            .Where(s => string.IsNullOrEmpty(q) || s.Key.Contains(q, StringComparison.OrdinalIgnoreCase))
-            .OrderBy(s => s.Key.StartsWith("gsv.", StringComparison.Ordinal) ? 1 : 0)
-            .ThenBy(s => s.Key, StringComparer.Ordinal)
+        return _fields
+            .Where(f => !existing.Contains(f.Key))
+            .Where(f => string.IsNullOrEmpty(q) || f.Key.Contains(q, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(f => f.Key.StartsWith("gsv.", StringComparison.Ordinal) ? 1 : 0)
+            .ThenBy(f => f.Key, StringComparer.Ordinal)
             .Take(8)
             .ToArray();
     }
