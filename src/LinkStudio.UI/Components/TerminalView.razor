@@ -705,7 +705,6 @@
     private ICommunicationDevice? _device;
     private SerialLogRecorder? _logRecorder;
     private ProtocolPipeline? _protocolPipeline;
-    private ProtocolPipeline? _customTextPipeline;
     private ProtocolPipeline? _binaryProtocolPipeline;
     private Task? _transition;
 
@@ -1269,27 +1268,19 @@
                     () => Settings.CreateSerialLogOptions());
             }
 
-            // 挂载内置文本协议解析管线：自动执行跨包分帧与 NMEA / JSON 解析。
+            // 挂载组合文本协议管线：对同一行并行执行 NMEA / JSON 与用户自定义文本/正则规则，并合并字段到同一帧。
             _protocolPipeline = new ProtocolPipeline(
                 bus,
                 device.Id,
                 new LineFramer(),
                 [
-                    new NmeaProtocolParser(),
-                    new JsonProtocolParser()
+                    new CompositeTextProtocolParser(
+                    [
+                        new NmeaProtocolParser(),
+                        new JsonProtocolParser(),
+                        new CustomTextProtocolParser(() => SessionHub.ActiveCustomRules)
+                    ])
                 ],
-                parsed =>
-                {
-                    SessionHub.AddParsedFrame(parsed);
-                    return ValueTask.CompletedTask;
-                });
-
-            // 独立挂载自定义文本/正则管线：确保即使报文同时是合法 JSON/NMEA，用户自定义规则也能正常提取字段。
-            _customTextPipeline = new ProtocolPipeline(
-                bus,
-                device.Id,
-                new LineFramer(),
-                [new CustomTextProtocolParser(() => SessionHub.ActiveCustomRules)],
                 parsed =>
                 {
                     SessionHub.AddParsedFrame(parsed);
@@ -1359,14 +1350,12 @@
         var device = _device;
         var recorder = _logRecorder;
         var pipeline = _protocolPipeline;
-        var customTextPipeline = _customTextPipeline;
         var binaryPipeline = _binaryProtocolPipeline;
         var bus = _bus;
 
         _device = null;
         _logRecorder = null;
         _protocolPipeline = null;
-        _customTextPipeline = null;
         _binaryProtocolPipeline = null;
         _bus = null;
         _isVirtualAutoSending = false;
@@ -1402,11 +1391,6 @@
                 if (pipeline is not null)
                 {
                     await pipeline.DisposeAsync();
-                }
-
-                if (customTextPipeline is not null)
-                {
-                    await customTextPipeline.DisposeAsync();
                 }
 
                 if (binaryPipeline is not null)

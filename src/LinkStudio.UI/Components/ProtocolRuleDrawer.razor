@@ -9,7 +9,9 @@
         <header class="ls-drawer-header">
             <div>
                 <h3>画板协议规则</h3>
-                <p class="ls-drawer-subtitle">规则归属当前画板，解析出的字段自动供本画板 KPI、波形与日志表共用。</p>
+                <p class="ls-drawer-subtitle">
+                    所有开启的规则同时并行解析（已启用 <strong>@EnabledRuleCount / @Rules.Count</strong> 条），关闭左侧开关即可单独停用。
+                </p>
             </div>
             <button type="button" class="ls-icon-btn" aria-label="关闭" @onclick="OnClose">×</button>
         </header>
@@ -39,9 +41,9 @@
                     var rule = Rules[rIdx];
                     var isExpanded = string.Equals(_expandedRuleId, rule.Id, StringComparison.Ordinal);
 
-                    <div class="ls-proto-rule-card">
+                    <div class="ls-proto-rule-card @(rule.Enabled ? string.Empty : "is-disabled")">
                         <div class="ls-proto-rule-head">
-                            <label class="ls-switch ls-switch-sm" title="@(rule.Enabled ? "已启用" : "已停用")">
+                            <label class="ls-switch ls-switch-sm" title="@(rule.Enabled ? "已启用（点击停用）" : "已停用（点击启用）")">
                                 <input type="checkbox" checked="@rule.Enabled" @onchange="e => ToggleRuleEnabledAsync(rule, e)" />
                                 <span class="ls-switch-track"></span>
                             </label>
@@ -50,6 +52,10 @@
                                    type="text"
                                    value="@rule.Name"
                                    @oninput="e => MutateAsync(() => rule.Name = e.Value?.ToString() ?? string.Empty)" />
+
+                            <span class="ls-rule-state-pill @(rule.Enabled ? "is-on" : string.Empty)">
+                                @(rule.Enabled ? "生效中" : "已停用")
+                            </span>
 
                             <span class="ls-badge-muted">@GetKindLabel(rule.Kind)</span>
 
@@ -394,6 +400,8 @@
     private string _sampleInput = string.Empty;
     private ParsedFrame? _sampleResult;
     private bool _sampleTested;
+
+    private int EnabledRuleCount => Rules.Count(r => r.Enabled);
 
     private void ToggleExpand(string ruleId)
     {
