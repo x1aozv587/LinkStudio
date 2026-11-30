@@ -115,9 +115,15 @@
                         @foreach (var row in _renderedRows)
                         {
                             var rowColor = ResolveRowColor(row);
-                            <tr class="@(rowColor is not null ? $"ls-log-row-{rowColor}" : string.Empty)">
+                            var isCopiedRow = ReferenceEquals(_copiedRow, row);
+                            <tr class="ls-copyable-row @(rowColor is not null ? $"ls-log-row-{rowColor}" : string.Empty)"
+                                @onclick="() => CopyRowAsync(row)">
                                 <td class="ls-field-time">
-                                    @DateTimeOffset.FromUnixTimeMilliseconds(row.TimestampMs).ToLocalTime().ToString("HH:mm:ss.fff")
+                                    <span>@DateTimeOffset.FromUnixTimeMilliseconds(row.TimestampMs).ToLocalTime().ToString("HH:mm:ss.fff")</span>
+                                    @if (isCopiedRow)
+                                    {
+                                        <span class="ls-field-copied-tag" aria-label="已复制">✓</span>
+                                    }
                                 </td>
                                 @foreach (var col in Config.LogColumns)
                                 {
@@ -152,8 +158,14 @@
 
     @if (_isConfigOpen)
     {
-        <div class="ls-drawer-backdrop is-open ls-fixed-backdrop" @onclick="() => _isConfigOpen = false">
-            <aside class="ls-drawer ls-drawer-wide ls-log-config-drawer" aria-label="日志表表头与条件配置" @onclick:stopPropagation="true">
+        <div class="ls-drawer-backdrop is-open ls-fixed-backdrop"
+             @onpointerdown="OnConfigBackdropPointerDown"
+             @onclick="OnConfigBackdropClick">
+            <aside class="ls-drawer ls-drawer-wide ls-log-config-drawer"
+                   aria-label="日志表表头与条件配置"
+                   @onpointerdown="OnConfigDrawerPointerDown"
+                   @onpointerdown:stopPropagation="true"
+                   @onclick:stopPropagation="true">
             <header class="ls-drawer-header">
                 <div>
                     <h3>配置表头 · @(string.IsNullOrWhiteSpace(Config.Title) ? "自定义日志表" : Config.Title)</h3>
@@ -322,7 +334,23 @@
     private DotNetObjectReference<LogTableWidget>? _dotNetRef;
 
     private bool _isConfigOpen;
+    private bool _configBackdropPointerDown;
     private string _searchText = string.Empty;
+
+    private void OnConfigBackdropPointerDown() => _configBackdropPointerDown = true;
+
+    private void OnConfigDrawerPointerDown() => _configBackdropPointerDown = false;
+
+    private void OnConfigBackdropClick()
+    {
+        if (!_configBackdropPointerDown)
+        {
+            return;
+        }
+
+        _configBackdropPointerDown = false;
+        _isConfigOpen = false;
+    }
     private readonly HashSet<int> _activeQuickRuleIndices = [];
     private int _unfilteredRowCount;
     private bool _userScrolledUp;
@@ -330,6 +358,8 @@
     private IReadOnlyList<ParsedFrame> _renderedRows = [];
     private long _lastTailTimestamp;
     private int _lastFrameCount;
+    private ParsedFrame? _copiedRow;
+    private CancellationTokenSource? _copyToastCts;
     private bool _disposed;
 
     private bool HasActiveFilter => _activeQuickRuleIndices.Count > 0 || !string.IsNullOrWhiteSpace(_searchText);
@@ -788,9 +818,63 @@
         return OnConfigChanged.InvokeAsync();
     }
 
+    private async Task CopyRowAsync(ParsedFrame row)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var parts = new List<string>(Config.LogColumns.Count + 1)
+        {
+            DateTimeOffset.FromUnixTimeMilliseconds(row.TimestampMs).ToLocalTime().ToString("HH:mm:ss.fff")
+        };
+
+        for (var i = 0; i < Config.LogColumns.Count; i++)
+        {
+            parts.Add(FormatField(FindField(row, Config.LogColumns[i].FieldKey)));
+        }
+
+        var line = string.Join('\t', parts);
+        try
+        {
+            _jsModule ??= await JS.InvokeAsync<IJSObjectReference>(
+                "import", "./_content/LinkStudio.UI/js/workbench.js");
+            var copied = await _jsModule.InvokeAsync<bool>("copyTextIfNoSelection", line);
+            if (!copied)
+            {
+                return;
+            }
+
+            _copiedRow = row;
+            _copyToastCts?.Cancel();
+            _copyToastCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            _copyToastCts = cts;
+            StateHasChanged();
+
+            await Task.Delay(1200, cts.Token);
+            if (!cts.IsCancellationRequested && ReferenceEquals(_copiedRow, row))
+            {
+                _copiedRow = null;
+                StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 快速点击其他行时由新提示接管。
+        }
+        catch (Exception error)
+        {
+            Serilog.Log.Warning(error, "复制日志表整行失败");
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         _disposed = true;
+        _copyToastCts?.Cancel();
+        _copyToastCts?.Dispose();
         if (_scrollWatcher is not null)
         {
             try

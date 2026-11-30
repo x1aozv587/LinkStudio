@@ -451,8 +451,13 @@
     <!-- 串口工作区专属设置抽屉（常驻 DOM，带滑入/滑出过渡动画） -->
     <div class="ls-drawer-backdrop @(_isSerialSettingsOpen ? "is-open" : string.Empty)"
          aria-hidden="@(!_isSerialSettingsOpen)"
-         @onclick="() => _isSerialSettingsOpen = false">
-        <aside class="ls-drawer" aria-label="串口终端设置" @onclick:stopPropagation="true">
+         @onpointerdown="OnSerialDrawerBackdropPointerDown"
+         @onclick="OnSerialDrawerBackdropClick">
+        <aside class="ls-drawer"
+               aria-label="串口终端设置"
+               @onpointerdown="OnSerialDrawerPointerDown"
+               @onpointerdown:stopPropagation="true"
+               @onclick:stopPropagation="true">
             <header class="ls-drawer-header">
                 <div>
                     <h3>串口终端设置</h3>
@@ -802,6 +807,22 @@
     private int _copyToastVersion;
 
     private bool _isSerialSettingsOpen;
+    private bool _serialBackdropPointerDown;
+
+    private void OnSerialDrawerBackdropPointerDown() => _serialBackdropPointerDown = true;
+
+    private void OnSerialDrawerPointerDown() => _serialBackdropPointerDown = false;
+
+    private void OnSerialDrawerBackdropClick()
+    {
+        if (!_serialBackdropPointerDown)
+        {
+            return;
+        }
+
+        _serialBackdropPointerDown = false;
+        _isSerialSettingsOpen = false;
+    }
     private bool _isPickingFolder;
     private bool _isChanging;
     private bool _isSending;

@@ -638,3 +638,156 @@ export function attachCanvasDragReorder(grid, dotNetRef) {
         }
     };
 }
+
+export async function copyTextIfNoSelection(text) {
+    const selected = window.getSelection()?.toString();
+    if (selected && selected.length > 0) {
+        return false;
+    }
+
+    return copyTextToClipboard(text, false);
+}
+
+const workspaceScrollPositions = new Map();
+
+// 自定义画板交互防护与滚动位置记忆：
+// 1. 禁止在非输入/非日志区域双击选中文本（仍保留滑动拖选复制数据）；
+// 2. 禁止在画板空白处与非日志组件中 Ctrl+A 全选整页，在日志表内 Ctrl+A 仅全选日志表内容；
+// 3. 在日志表/字段表内划选文字时，鼠标不小心划出表格区域不再把上方整个画板的内容全部选中；
+// 4. 切换页面后再回到当前画板时自动恢复之前的纵向滚动位置。
+export function attachWorkspaceSelectionGuard(root, scrollContainer, workspaceId) {
+    if (!root) {
+        return null;
+    }
+
+    let lastPointerTarget = null;
+    let activeDragTable = null;
+    let clampingSelection = false;
+
+    const onBodyScroll = () => {
+        if (scrollContainer && workspaceId) {
+            workspaceScrollPositions.set(workspaceId, scrollContainer.scrollTop);
+        }
+    };
+
+    if (scrollContainer && workspaceId) {
+        const savedScrollTop = workspaceScrollPositions.get(workspaceId);
+        if (typeof savedScrollTop === "number" && savedScrollTop > 0) {
+            scrollContainer.scrollTop = savedScrollTop;
+            requestAnimationFrame(() => {
+                if (scrollContainer) {
+                    scrollContainer.scrollTop = savedScrollTop;
+                }
+            });
+        }
+        scrollContainer.addEventListener("scroll", onBodyScroll, { passive: true });
+    }
+
+    const isEditable = (el) => {
+        if (!el || !(el instanceof Element)) {
+            return false;
+        }
+        return Boolean(el.closest("input, textarea, [contenteditable='true']"));
+    };
+
+    const onPointerDown = (e) => {
+        const target = e.target instanceof Element ? e.target : null;
+        lastPointerTarget = target;
+        activeDragTable = target?.closest(".ls-log-table-scroll, .ls-field-table-scroll") ?? null;
+    };
+
+    const onPointerUp = () => {
+        activeDragTable = null;
+    };
+
+    const onSelectionChange = () => {
+        if (clampingSelection || !activeDragTable) {
+            return;
+        }
+
+        const selection = window.getSelection();
+        if (!selection || selection.rangeCount === 0 || !selection.anchorNode || !selection.focusNode) {
+            return;
+        }
+
+        if (!activeDragTable.contains(selection.anchorNode) || activeDragTable.contains(selection.focusNode)) {
+            return;
+        }
+
+        // 选区终点越出当前表格容器时，按越界方向钳位回容器顶部或底部，避免波及上方组件。
+        const pos = activeDragTable.compareDocumentPosition(selection.focusNode);
+        clampingSelection = true;
+        try {
+            if (pos & Node.DOCUMENT_POSITION_PRECEDING) {
+                selection.extend(activeDragTable, 0);
+            } else if (pos & Node.DOCUMENT_POSITION_FOLLOWING) {
+                selection.extend(activeDragTable, activeDragTable.childNodes.length);
+            }
+        } catch {
+            // 节点结构变更时忽略选区钳位异常。
+        } finally {
+            clampingSelection = false;
+        }
+    };
+
+    const onMouseDown = (e) => {
+        if (e.detail < 2) {
+            return;
+        }
+
+        const target = e.target instanceof Element ? e.target : null;
+        if (isEditable(target) || target?.closest(".ls-log-table-scroll")) {
+            return;
+        }
+
+        e.preventDefault();
+    };
+
+    const onKeyDown = (e) => {
+        if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== "a") {
+            return;
+        }
+
+        const active = document.activeElement instanceof Element ? document.activeElement : null;
+        if (isEditable(active)) {
+            return;
+        }
+
+        // 仅拦截当前自定义画板内的全选，不影响输入框与日志表本身。
+        const logContainer = lastPointerTarget?.closest(".ls-log-table-scroll");
+        if (logContainer && root.contains(logContainer)) {
+            e.preventDefault();
+            const selection = window.getSelection();
+            if (selection) {
+                selection.removeAllRanges();
+                const range = document.createRange();
+                range.selectNodeContents(logContainer);
+                selection.addRange(range);
+            }
+            return;
+        }
+
+        e.preventDefault();
+    };
+
+    root.addEventListener("pointerdown", onPointerDown, true);
+    root.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("pointerup", onPointerUp, true);
+    window.addEventListener("pointercancel", onPointerUp, true);
+    document.addEventListener("selectionchange", onSelectionChange);
+    window.addEventListener("keydown", onKeyDown);
+
+    return {
+        dispose() {
+            if (scrollContainer) {
+                scrollContainer.removeEventListener("scroll", onBodyScroll);
+            }
+            root.removeEventListener("pointerdown", onPointerDown, true);
+            root.removeEventListener("mousedown", onMouseDown);
+            window.removeEventListener("pointerup", onPointerUp, true);
+            window.removeEventListener("pointercancel", onPointerUp, true);
+            document.removeEventListener("selectionchange", onSelectionChange);
+            window.removeEventListener("keydown", onKeyDown);
+        }
+    };
+}

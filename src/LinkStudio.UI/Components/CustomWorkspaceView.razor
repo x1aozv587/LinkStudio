@@ -2,7 +2,7 @@
 @using LinkStudio.Core.Workspaces
 @implements IAsyncDisposable
 
-<div class="ls-custom-ws-page">
+<div class="ls-custom-ws-page" @ref="_pageRef">
     <!-- 顶部栏：画板名称、连接态、添加组件、编辑/运行切换、导出与删除 -->
     <header class="ls-topbar">
         <div class="ls-topbar-group">
@@ -101,7 +101,7 @@
         </div>
     </header>
 
-    <div class="ls-custom-ws-body">
+    <div class="ls-custom-ws-body" @ref="_bodyRef">
         @if (Workspace.Widgets.Count == 0)
         {
             <div class="ls-ws-empty">
@@ -391,9 +391,12 @@
     private Timer? _refreshThrottleTimer;
     private int _refreshScheduled;
 
+    private ElementReference _pageRef;
+    private ElementReference _bodyRef;
     private ElementReference _gridRef;
     private IJSObjectReference? _jsModule;
     private IJSObjectReference? _dragHandle;
+    private IJSObjectReference? _selectionGuardHandle;
     private DotNetObjectReference<CustomWorkspaceView>? _dotNetRef;
     private bool _dragAttached;
     private bool _disposed;
@@ -421,6 +424,21 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (firstRender && !_disposed)
+        {
+            try
+            {
+                _jsModule ??= await JS.InvokeAsync<IJSObjectReference>(
+                    "import", "./_content/LinkStudio.UI/js/workbench.js");
+                _selectionGuardHandle = await _jsModule.InvokeAsync<IJSObjectReference?>(
+                    "attachWorkspaceSelectionGuard", _pageRef, _bodyRef, Workspace.Id);
+            }
+            catch (Exception error)
+            {
+                Serilog.Log.Warning(error, "初始化画板选择防护失败");
+            }
+        }
+
         var hasGrid = Workspace.Widgets.Count > 0;
         if (hasGrid && !_dragAttached && !_disposed)
         {
@@ -728,6 +746,19 @@
         SessionHub.ConnectionStateChanged -= HandleDataChanged;
         _refreshThrottleTimer?.Dispose();
         await DetachDragAsync();
+
+        if (_selectionGuardHandle is not null)
+        {
+            try
+            {
+                await _selectionGuardHandle.InvokeVoidAsync("dispose");
+                await _selectionGuardHandle.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+                // 页面断开时忽略前端监听释放异常。
+            }
+        }
 
         if (_jsModule is not null)
         {
