@@ -34,7 +34,12 @@ namespace LinkStudio.Core.Protocols.Custom
         Sum8 = 1,
         Xor8 = 2,
         Crc16Modbus = 3,
-        Crc16Ccitt = 4
+        Crc16Ccitt = 4,
+        Crc8 = 5,
+        Crc8Maxim = 6,
+        Crc16Xmodem = 7,
+        Crc16Kermit = 8,
+        Sum16 = 9
     }
 
     public enum BinaryFieldType
@@ -72,6 +77,27 @@ namespace LinkStudio.Core.Protocols.Custom
         public Dictionary<string, string> EnumMap { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
         public List<BinaryFieldRule> SubBinaryFields { get; set; } = [];
+
+        // 高级配置：对 HEX 载荷按字节范围自动计算校验值并产出字段，可选与同帧字段或末尾字节比对。
+        public HexChecksumConfig? Checksum { get; set; }
+    }
+
+    /// <summary>
+    /// HEX 列高级校验配置（如计算 CRC16 并直接作为独立字段列展示到日志表，或与同帧字段比对输出 OK/ERR）。
+    /// </summary>
+    public sealed class HexChecksumConfig
+    {
+        public BinaryChecksumKind Algorithm { get; set; } = BinaryChecksumKind.None;
+
+        public int StartOffset { get; set; }
+
+        // 留空表示到末尾；支持负数表示从末尾倒数排除（如 -2 表示不含最后 2 字节）。
+        public int? EndOffset { get; set; }
+
+        public string OutputKey { get; set; } = string.Empty;
+
+        // 可选比对目标：填同帧另一字段名（如 lora.seq），或填 "$tail" 表示与 HEX 末尾 1/2 字节比对。
+        public string? CompareTarget { get; set; }
     }
 
     /// <summary>

@@ -3,7 +3,10 @@
 @using LinkStudio.Core.Workspaces
 @implements IAsyncDisposable
 
-<section class="ls-widget-card ls-log-table-widget @(_isConfigOpen ? "is-configuring" : string.Empty)" aria-label="@Config.Title">
+<section class="ls-widget-card ls-log-table-widget @(_isConfigOpen ? "is-configuring" : string.Empty) @(_isFullscreen ? "is-fullscreen" : string.Empty)"
+         tabindex="-1"
+         @onkeydown="OnWidgetKeyDown"
+         aria-label="@Config.Title">
     <header class="ls-log-table-head">
         <div class="ls-log-table-title-group">
             <span class="ls-widget-title-sm">@(string.IsNullOrWhiteSpace(Config.Title) ? "自定义日志表" : Config.Title)</span>
@@ -54,6 +57,12 @@
                    @oninput="OnSearchInput" />
 
             <button type="button"
+                    class="ls-btn-subtle @(_isFullscreen ? "is-accent" : string.Empty)"
+                    @onclick="ToggleFullscreenAsync">
+                @(_isFullscreen ? "还原" : "全屏")
+            </button>
+
+            <button type="button"
                     class="ls-btn-subtle @(_isConfigOpen ? "is-accent" : string.Empty)"
                     @onclick="() => _isConfigOpen = !_isConfigOpen">
                 配置表头
@@ -102,11 +111,15 @@
                 <table class="ls-field-table ls-custom-log-table ls-mono">
                     <thead>
                         <tr>
-                            <th style="width: 92px;">时间</th>
-                            @foreach (var col in Config.LogColumns)
+                            <th style="width: 96px;">时间</th>
+                            @for (var cIdx = 0; cIdx < Config.LogColumns.Count; cIdx++)
                             {
-                                <th style="@(col.WidthPx > 0 ? $"width:{col.WidthPx}px;" : string.Empty)">
-                                    @(string.IsNullOrWhiteSpace(col.Header) ? col.FieldKey : col.Header)
+                                var col = Config.LogColumns[cIdx];
+                                var colIndex = cIdx;
+                                <th class="ls-resizable-th"
+                                    style="@(col.WidthPx > 0 ? $"width:{col.WidthPx}px;min-width:{col.WidthPx}px;" : string.Empty)">
+                                    <span>@(string.IsNullOrWhiteSpace(col.Header) ? col.FieldKey : col.Header)</span>
+                                    <span class="ls-col-resizer" data-col-index="@colIndex" aria-hidden="true"></span>
                                 </th>
                             }
                         </tr>
@@ -331,9 +344,13 @@
     private ElementReference _scrollRef;
     private IJSObjectReference? _jsModule;
     private IJSObjectReference? _scrollWatcher;
+    private IJSObjectReference? _colResizeWatcher;
     private DotNetObjectReference<LogTableWidget>? _dotNetRef;
 
     private bool _isConfigOpen;
+    private bool _isFullscreen;
+    private double? _savedWorkspaceScrollTop;
+    private bool _pendingRestoreWorkspaceScroll;
     private bool _configBackdropPointerDown;
     private string _searchText = string.Empty;
 
@@ -395,10 +412,27 @@
                 _dotNetRef = DotNetObjectReference.Create(this);
                 _scrollWatcher = await _jsModule.InvokeAsync<IJSObjectReference?>(
                     "attachAutoScrollWatcher", _scrollRef, _dotNetRef);
+                _colResizeWatcher = await _jsModule.InvokeAsync<IJSObjectReference?>(
+                    "attachTableColumnResize", _scrollRef, _dotNetRef);
             }
             catch (Exception error)
             {
                 Serilog.Log.Warning(error, "初始化日志表滚动监听失败");
+            }
+        }
+
+        if (_pendingRestoreWorkspaceScroll && !_isFullscreen && _savedWorkspaceScrollTop.HasValue && _jsModule is not null)
+        {
+            _pendingRestoreWorkspaceScroll = false;
+            var targetTop = _savedWorkspaceScrollTop.Value;
+            _savedWorkspaceScrollTop = null;
+            try
+            {
+                await _jsModule.InvokeVoidAsync("restoreWorkspaceScrollTop", _scrollRef, targetTop);
+            }
+            catch (JSDisconnectedException)
+            {
+                // 页面断开时忽略脚本调用异常。
             }
         }
 
@@ -414,6 +448,54 @@
                 // 页面断开时忽略脚本调用异常。
             }
         }
+    }
+
+    private async Task ToggleFullscreenAsync()
+    {
+        if (!_isFullscreen)
+        {
+            // 进入全屏前先记下外层画板的滚动位置，避免全屏脱离文档流后退出时视口跳到日志上方。
+            if (_jsModule is not null)
+            {
+                try
+                {
+                    _savedWorkspaceScrollTop = await _jsModule.InvokeAsync<double>("captureWorkspaceScrollTop", _scrollRef);
+                }
+                catch (JSDisconnectedException)
+                {
+                    _savedWorkspaceScrollTop = null;
+                }
+            }
+
+            _isFullscreen = true;
+        }
+        else
+        {
+            _isFullscreen = false;
+            _pendingRestoreWorkspaceScroll = _savedWorkspaceScrollTop.HasValue;
+        }
+    }
+
+    private void OnWidgetKeyDown(KeyboardEventArgs e)
+    {
+        if (_isFullscreen && string.Equals(e.Key, "Escape", StringComparison.Ordinal))
+        {
+            _isFullscreen = false;
+            _pendingRestoreWorkspaceScroll = _savedWorkspaceScrollTop.HasValue;
+        }
+    }
+
+    [JSInvokable]
+    public Task OnColumnResized(int columnIndex, int widthPx)
+    {
+        if (_disposed || columnIndex < 0 || columnIndex >= Config.LogColumns.Count)
+        {
+            return Task.CompletedTask;
+        }
+
+        Config.LogColumns[columnIndex].WidthPx = Math.Clamp(widthPx, 48, 600);
+        StateHasChanged();
+        return OnConfigChanged.InvokeAsync();
     }
 
     [JSInvokable]
@@ -875,6 +957,19 @@
         _disposed = true;
         _copyToastCts?.Cancel();
         _copyToastCts?.Dispose();
+        if (_colResizeWatcher is not null)
+        {
+            try
+            {
+                await _colResizeWatcher.InvokeVoidAsync("dispose");
+                await _colResizeWatcher.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+                // 页面断开时忽略释放异常。
+            }
+        }
+
         if (_scrollWatcher is not null)
         {
             try
