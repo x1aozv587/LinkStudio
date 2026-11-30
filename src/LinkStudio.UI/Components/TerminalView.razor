@@ -9,6 +9,7 @@
 @using LinkStudio.Core.Helper
 @using LinkStudio.Core.Models
 @using LinkStudio.Core.Protocols
+@using LinkStudio.Core.Protocols.Custom
 @using LinkStudio.Core.Services
 @using LinkStudio.Core.Services.Interfaces
 @implements IAsyncDisposable
@@ -704,6 +705,7 @@
     private ICommunicationDevice? _device;
     private SerialLogRecorder? _logRecorder;
     private ProtocolPipeline? _protocolPipeline;
+    private ProtocolPipeline? _binaryProtocolPipeline;
     private Task? _transition;
 
     private DeviceMode _mode = DeviceMode.Serial;
@@ -760,6 +762,8 @@
     [
         new(VirtualMcuSimulationMode.SimulatedImuJson, "模拟 IMU (JSON)"),
         new(VirtualMcuSimulationMode.SimulatedGnssNmea, "模拟 GNSS (NMEA)"),
+        new(VirtualMcuSimulationMode.SimulatedLoraAt, "模拟 LoRa (AT)"),
+        new(VirtualMcuSimulationMode.SimulatedBinaryPack, "模拟二进制打包"),
         new(VirtualMcuSimulationMode.BasicTick, "基础心跳 (Tick)")
     ];
 
@@ -1264,12 +1268,28 @@
                     () => Settings.CreateSerialLogOptions());
             }
 
-            // 挂载协议解析管线（独立订阅者）：自动执行跨包分帧与 NMEA / JSON 解析。
+            // 挂载文本协议解析管线：自动执行跨包分帧与 NMEA / JSON / 自定义文本(AT/正则)解析。
             _protocolPipeline = new ProtocolPipeline(
                 bus,
                 device.Id,
                 new LineFramer(),
-                [new NmeaProtocolParser(), new JsonProtocolParser()],
+                [
+                    new NmeaProtocolParser(),
+                    new JsonProtocolParser(),
+                    new CustomTextProtocolParser(() => SessionHub.ActiveCustomRules)
+                ],
+                parsed =>
+                {
+                    SessionHub.AddParsedFrame(parsed);
+                    return ValueTask.CompletedTask;
+                });
+
+            // 挂载二进制协议解析管线：按当前激活画板的自定义二进制规则实时切帧、校验并按 cmd 路由解包。
+            _binaryProtocolPipeline = new ProtocolPipeline(
+                bus,
+                device.Id,
+                new BinaryFramer(() => SessionHub.ActiveCustomRules),
+                [new ConfigurableBinaryParser(() => SessionHub.ActiveCustomRules)],
                 parsed =>
                 {
                     SessionHub.AddParsedFrame(parsed);
@@ -1327,11 +1347,13 @@
         var device = _device;
         var recorder = _logRecorder;
         var pipeline = _protocolPipeline;
+        var binaryPipeline = _binaryProtocolPipeline;
         var bus = _bus;
 
         _device = null;
         _logRecorder = null;
         _protocolPipeline = null;
+        _binaryProtocolPipeline = null;
         _bus = null;
         _isVirtualAutoSending = false;
 
@@ -1366,6 +1388,11 @@
                 if (pipeline is not null)
                 {
                     await pipeline.DisposeAsync();
+                }
+
+                if (binaryPipeline is not null)
+                {
+                    await binaryPipeline.DisposeAsync();
                 }
 
                 if (recorder is not null)

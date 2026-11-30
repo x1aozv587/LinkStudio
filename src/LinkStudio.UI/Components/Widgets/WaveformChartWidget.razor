@@ -1,6 +1,7 @@
 @using System.Globalization
 @using System.Text
 @using LinkStudio.Core.Processing
+@using LinkStudio.Core.Protocols
 @implements IAsyncDisposable
 
 <section class="ls-widget-card ls-wave-widget" aria-label="实时波形图">
@@ -10,7 +11,7 @@
             <div class="ls-field-input-wrap">
                 <input class="ls-input ls-field-add-input ls-mono"
                        type="text"
-                       placeholder="输入字段名添加，如 imu.ax / temp / gga.altitude"
+                       placeholder="输入数值字段名画曲线（仅支持数值，如 imu.ax / lora.rssi）"
                        value="@_inputKey"
                        @oninput="OnInputChanged"
                        @onfocus="() => _isSuggestOpen = true"
@@ -93,6 +94,10 @@
                             @if (series is not null)
                             {
                                 <span class="ls-channel-val">@FormatAxisValue(series.Latest)@series.Unit</span>
+                            }
+                            else if (IsKnownNonNumericField(key))
+                            {
+                                <span class="ls-channel-non-numeric" title="该字段为文本/HEX，无法绘制折线，请改用「数据指标组」或「日志表」查看">非数值</span>
                             }
                             else
                             {
@@ -354,6 +359,9 @@
 
     [Parameter]
     public IReadOnlyList<NumericSeriesSnapshot> AllSeries { get; set; } = [];
+
+    [Parameter]
+    public IReadOnlyList<LiveFieldState> AllFields { get; set; } = [];
 
     [Parameter]
     public IReadOnlyList<string> PinnedKeys { get; set; } = [];
@@ -622,6 +630,9 @@
 
     private NumericSeriesSnapshot? FindSeries(string key) =>
         EffectiveSeries.FirstOrDefault(s => string.Equals(s.Key, key, StringComparison.Ordinal));
+
+    private bool IsKnownNonNumericField(string key) =>
+        AllFields.Any(f => string.Equals(f.Key, key, StringComparison.Ordinal) && f.Kind != ParsedFieldKind.Number);
 
     private List<SeriesSlice> BuildVisibleSlices()
     {
