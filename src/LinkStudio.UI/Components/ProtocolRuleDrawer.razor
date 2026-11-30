@@ -72,17 +72,20 @@
                             <div class="ls-proto-rule-body">
                                 @if (rule.Kind == CustomProtocolKind.TextDelimited)
                                 {
+                                    var activeSample = GetEffectiveTextSample();
+                                    var slicePreview = CustomTextProtocolParser.PreviewTextDelimited(rule, activeSample);
+
                                     <div class="ls-proto-form-grid">
                                         <label class="ls-proto-field">
                                             <span>行前缀（可选）</span>
                                             <input class="ls-input ls-mono"
                                                    type="text"
-                                                   placeholder="如 +LORADATA:"
+                                                   placeholder="如 +LORADATA: 或 &quot;temp&quot;:"
                                                    value="@rule.LinePrefix"
                                                    @oninput="e => MutateAsync(() => rule.LinePrefix = e.Value?.ToString() ?? string.Empty)" />
                                         </label>
                                         <label class="ls-proto-field">
-                                            <span>分隔符</span>
+                                            <span>默认分隔符</span>
                                             <input class="ls-input ls-mono"
                                                    type="text"
                                                    placeholder=","
@@ -91,43 +94,74 @@
                                         </label>
                                     </div>
 
+                                    @if (!string.IsNullOrEmpty(activeSample))
+                                    {
+                                        <div class="ls-slice-remainder ls-mono @(slicePreview.PrefixMatched ? "is-ok" : "is-bad")">
+                                            @if (slicePreview.PrefixMatched)
+                                            {
+                                                <span class="ls-slice-tag">截去前缀后剩余</span>
+                                                <span class="ls-slice-text" title="@slicePreview.RemainderAfterPrefix">@slicePreview.RemainderAfterPrefix</span>
+                                            }
+                                            else
+                                            {
+                                                <span>当前样例中未找到前缀 <code>@rule.LinePrefix</code></span>
+                                            }
+                                        </div>
+                                    }
+
                                     <div class="ls-log-config-subhead">
-                                        <span>分列字段映射</span>
-                                        <button type="button" class="ls-link-btn" @onclick="() => AddTextColumnAsync(rule)">+ 添加列</button>
+                                        <span>逐段字段裁剪（每段可单独填收尾符，如 <code>,</code> 或 <code>}</code>）</span>
+                                        <button type="button" class="ls-link-btn" @onclick="() => AddTextColumnAsync(rule)">+ 添加段</button>
                                     </div>
 
                                     @for (var cIdx = 0; cIdx < rule.TextColumns.Count; cIdx++)
                                     {
                                         var col = rule.TextColumns[cIdx];
                                         var idxCopy = cIdx;
-                                        <div class="ls-proto-col-row">
-                                            <input class="ls-input ls-xs-input ls-mono"
-                                                   type="number"
-                                                   min="0"
-                                                   title="第几列（从 0 开始）"
-                                                   value="@col.Index"
-                                                   @oninput="e => MutateIntAsync(e, v => col.Index = Math.Max(0, v))" />
-                                            <input class="ls-input ls-sm-input ls-mono"
-                                                   type="text"
-                                                   placeholder="字段名"
-                                                   value="@col.Key"
-                                                   @oninput="e => MutateAsync(() => col.Key = e.Value?.ToString() ?? string.Empty)" />
-                                            <LinkSelect TValue="TextColumnType"
-                                                        Options="_textColTypeOptions"
-                                                        Value="col.Type"
-                                                        ValueChanged="v => MutateAsync(() => col.Type = v)"
-                                                        CssClass="ls-type-select"
-                                                        AriaLabel="列类型" />
-                                            <input class="ls-input ls-xs-input"
-                                                   type="text"
-                                                   placeholder="单位"
-                                                   value="@col.Unit"
-                                                   @oninput="e => MutateAsync(() => col.Unit = e.Value?.ToString())" />
-                                            <button type="button"
-                                                    class="ls-icon-btn ls-icon-btn-sm ls-btn-danger-icon"
-                                                    @onclick="() => RemoveTextColumnAsync(rule, idxCopy)">
-                                                ×
-                                            </button>
+                                        var step = slicePreview.PrefixMatched && cIdx < slicePreview.Steps.Count
+                                            ? slicePreview.Steps[cIdx]
+                                            : null;
+                                        <div class="ls-slice-col-block">
+                                            <div class="ls-proto-col-row">
+                                                <input class="ls-input ls-sm-input ls-mono"
+                                                       type="text"
+                                                       placeholder="字段名"
+                                                       value="@col.Key"
+                                                       @oninput="e => MutateAsync(() => col.Key = e.Value?.ToString() ?? string.Empty)" />
+                                                <input class="ls-input ls-xs-input ls-mono"
+                                                       type="text"
+                                                       placeholder="@(string.IsNullOrEmpty(rule.Delimiter) ? "收尾符" : rule.Delimiter)"
+                                                       title="本段收尾分隔符（如 , 或 }，留空沿用默认分隔符）"
+                                                       value="@col.EndDelimiter"
+                                                       @oninput="e => MutateAsync(() => col.EndDelimiter = e.Value?.ToString())" />
+                                                <LinkSelect TValue="TextColumnType"
+                                                            Options="_textColTypeOptions"
+                                                            Value="col.Type"
+                                                            ValueChanged="v => MutateAsync(() => col.Type = v)"
+                                                            CssClass="ls-type-select"
+                                                            AriaLabel="列类型" />
+                                                <input class="ls-input ls-xs-input"
+                                                       type="text"
+                                                       placeholder="单位"
+                                                       value="@col.Unit"
+                                                       @oninput="e => MutateAsync(() => col.Unit = e.Value?.ToString())" />
+                                                <button type="button"
+                                                        class="ls-icon-btn ls-icon-btn-sm ls-btn-danger-icon"
+                                                        @onclick="() => RemoveTextColumnAsync(rule, idxCopy)">
+                                                    ×
+                                                </button>
+                                            </div>
+
+                                            @if (step is not null)
+                                            {
+                                                <div class="ls-slice-step-preview ls-mono">
+                                                    <span class="ls-slice-extracted">→ 截出：<strong>@(string.IsNullOrEmpty(step.Extracted) ? "(空)" : step.Extracted)</strong></span>
+                                                    @if (!string.IsNullOrEmpty(step.RemainderAfter))
+                                                    {
+                                                        <span class="ls-slice-rest" title="@step.RemainderAfter">剩余：@step.RemainderAfter</span>
+                                                    }
+                                                </div>
+                                            }
                                         </div>
                                     }
                                 }
@@ -487,6 +521,17 @@
         }
 
         return Task.CompletedTask;
+    }
+
+    private string GetEffectiveTextSample()
+    {
+        if (!string.IsNullOrWhiteSpace(_sampleInput))
+        {
+            return _sampleInput;
+        }
+
+        var recent = GetRecentTerminalSamples(CustomProtocolKind.TextDelimited);
+        return recent.Count > 0 ? recent[0] : string.Empty;
     }
 
     private void UseTerminalSample(CustomProtocolRule rule, string sampleText)

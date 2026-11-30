@@ -64,6 +64,9 @@ namespace LinkStudio.Core.Protocols.Custom
 
         public string? Unit { get; set; }
 
+        // 每段可选的独立收尾分隔符（如 ","、"}"、"]"）；留空时默认沿用规则的全局 Delimiter。
+        public string? EndDelimiter { get; set; }
+
         public double Scale { get; set; } = 1.0;
 
         public Dictionary<string, string> EnumMap { get; set; } = new(StringComparer.OrdinalIgnoreCase);

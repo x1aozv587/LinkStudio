@@ -5,9 +5,20 @@ using LinkStudio.Core.Helper;
 
 namespace LinkStudio.Core.Protocols.Custom
 {
+    public sealed record TextSliceStep(
+        int ColumnRuleIndex,
+        string Key,
+        string Extracted,
+        string RemainderAfter);
+
+    public sealed record TextSlicePreview(
+        bool PrefixMatched,
+        string RemainderAfterPrefix,
+        IReadOnlyList<TextSliceStep> Steps);
+
     /// <summary>
     /// 通用自定义文本协议解析器：按用户配置的 TextDelimited（如 +LORADATA:...）与 RegexExtract 规则
-    /// 动态解析单行文本帧，并支持对十六进制列进一步按字节偏移解包。
+    /// 动态解析单行文本帧，并支持每段独立收尾分隔符与十六进制列子字段解包。
     /// </summary>
     public sealed class CustomTextProtocolParser : IProtocolParser
     {
@@ -114,6 +125,86 @@ namespace LinkStudio.Core.Protocols.Custom
             };
         }
 
+        public static TextSlicePreview PreviewTextDelimited(CustomProtocolRule rule, string? sampleLine)
+        {
+            if (string.IsNullOrWhiteSpace(sampleLine))
+            {
+                return new TextSlicePreview(false, string.Empty, []);
+            }
+
+            var line = sampleLine.TrimEnd('\r', '\n');
+            var body = line;
+            if (!string.IsNullOrEmpty(rule.LinePrefix))
+            {
+                var prefixIndex = line.IndexOf(rule.LinePrefix, StringComparison.Ordinal);
+                if (prefixIndex < 0)
+                {
+                    return new TextSlicePreview(false, string.Empty, []);
+                }
+
+                body = line[(prefixIndex + rule.LinePrefix.Length)..];
+            }
+
+            var steps = new List<TextSliceStep>(rule.TextColumns.Count);
+            var useSequential = rule.TextColumns.Any(c => !string.IsNullOrEmpty(c.EndDelimiter));
+
+            if (useSequential)
+            {
+                var cursor = 0;
+                for (var i = 0; i < rule.TextColumns.Count; i++)
+                {
+                    var col = rule.TextColumns[i];
+                    var delim = !string.IsNullOrEmpty(col.EndDelimiter) ? col.EndDelimiter : rule.Delimiter;
+                    string rawToken;
+
+                    if (cursor >= body.Length)
+                    {
+                        rawToken = string.Empty;
+                    }
+                    else if (!string.IsNullOrEmpty(delim))
+                    {
+                        var pos = body.IndexOf(delim, cursor, StringComparison.Ordinal);
+                        if (pos >= 0)
+                        {
+                            rawToken = body[cursor..pos];
+                            cursor = pos + delim.Length;
+                        }
+                        else
+                        {
+                            rawToken = body[cursor..];
+                            cursor = body.Length;
+                        }
+                    }
+                    else
+                    {
+                        rawToken = body[cursor..];
+                        cursor = body.Length;
+                    }
+
+                    var extracted = rule.TrimWhitespace ? rawToken.Trim() : rawToken;
+                    var remainder = cursor < body.Length ? body[cursor..] : string.Empty;
+                    steps.Add(new TextSliceStep(i, col.Key, extracted, remainder));
+                }
+            }
+            else
+            {
+                var delimiter = string.IsNullOrEmpty(rule.Delimiter) ? "," : rule.Delimiter;
+                var tokens = body.Split(delimiter, StringSplitOptions.None);
+                for (var i = 0; i < rule.TextColumns.Count; i++)
+                {
+                    var col = rule.TextColumns[i];
+                    var rawToken = col.Index >= 0 && col.Index < tokens.Length ? tokens[col.Index] : string.Empty;
+                    var extracted = rule.TrimWhitespace ? rawToken.Trim() : rawToken;
+                    var remainder = col.Index >= 0 && col.Index + 1 < tokens.Length
+                        ? string.Join(delimiter, tokens[(col.Index + 1)..])
+                        : string.Empty;
+                    steps.Add(new TextSliceStep(i, col.Key, extracted, remainder));
+                }
+            }
+
+            return new TextSlicePreview(true, body, steps);
+        }
+
         private static bool TryParseTextDelimited(
             CustomProtocolRule rule,
             string line,
@@ -127,30 +218,22 @@ namespace LinkStudio.Core.Protocols.Custom
                 return false;
             }
 
-            var body = line;
-            if (!string.IsNullOrEmpty(rule.LinePrefix))
+            var preview = PreviewTextDelimited(rule, line);
+            if (!preview.PrefixMatched)
             {
-                var prefixIndex = line.IndexOf(rule.LinePrefix, StringComparison.Ordinal);
-                if (prefixIndex < 0)
-                {
-                    return false;
-                }
-
-                body = line[(prefixIndex + rule.LinePrefix.Length)..];
+                return false;
             }
 
-            var delimiter = string.IsNullOrEmpty(rule.Delimiter) ? "," : rule.Delimiter;
-            var tokens = body.Split(delimiter, StringSplitOptions.None);
             var fields = new List<ParsedField>(rule.TextColumns.Count + 4);
-
-            foreach (var col in rule.TextColumns)
+            for (var i = 0; i < preview.Steps.Count; i++)
             {
-                if (string.IsNullOrWhiteSpace(col.Key) || col.Index < 0 || col.Index >= tokens.Length)
+                var col = rule.TextColumns[i];
+                var rawToken = preview.Steps[i].Extracted;
+                if (string.IsNullOrWhiteSpace(col.Key) || string.IsNullOrEmpty(rawToken))
                 {
                     continue;
                 }
 
-                var rawToken = rule.TrimWhitespace ? tokens[col.Index].Trim() : tokens[col.Index];
                 if (col.EnumMap.TryGetValue(rawToken, out var mappedLabel))
                 {
                     fields.Add(ParsedField.Text(col.Key, mappedLabel, col.Unit));
@@ -183,13 +266,12 @@ namespace LinkStudio.Core.Protocols.Custom
             }
 
             parsed = new ParsedFrame(
+                ChannelId: channelId,
                 ProtocolName: string.IsNullOrWhiteSpace(rule.Name) ? "CustomText" : rule.Name,
                 FrameType: string.IsNullOrWhiteSpace(rule.LinePrefix) ? rule.Name : rule.LinePrefix.TrimEnd(':'),
                 TimestampMs: timestampMs,
-                ChannelId: channelId,
-                RawText: line,
                 IsValid: true,
-                ErrorMessage: null,
+                RawText: line,
                 Fields: fields);
             return true;
         }
