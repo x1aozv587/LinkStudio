@@ -4,8 +4,14 @@
 
 @if (IsOpen)
 {
-    <div class="ls-drawer-backdrop is-open ls-fixed-backdrop" @onclick="OnClose">
-        <aside class="ls-drawer ls-drawer-wide ls-proto-drawer" aria-label="画板协议规则配置" @onclick:stopPropagation="true">
+    <div class="ls-drawer-backdrop is-open ls-fixed-backdrop"
+         @onpointerdown="OnBackdropPointerDown"
+         @onclick="OnBackdropClickAsync">
+        <aside class="ls-drawer ls-drawer-wide ls-proto-drawer"
+               aria-label="画板协议规则配置"
+               @onpointerdown="OnDrawerPointerDown"
+               @onpointerdown:stopPropagation="true"
+               @onclick:stopPropagation="true">
         <header class="ls-drawer-header">
             <div>
                 <h3>画板协议规则</h3>
@@ -16,6 +22,90 @@
             <button type="button" class="ls-icon-btn" aria-label="关闭" @onclick="OnClose">×</button>
         </header>
 
+        <div class="ls-proto-drawer-tabs" role="tablist" aria-label="协议配置与帮助切换">
+            <button type="button"
+                    role="tab"
+                    aria-selected="@(_activeTab == "rules")"
+                    class="ls-proto-tab @(_activeTab == "rules" ? "is-active" : string.Empty)"
+                    @onclick='() => _activeTab = "rules"'>
+                协议规则
+                <span class="ls-proto-tab-count ls-mono">@EnabledRuleCount/@Rules.Count</span>
+            </button>
+            <button type="button"
+                    role="tab"
+                    aria-selected="@(_activeTab == "guide")"
+                    class="ls-proto-tab @(_activeTab == "guide" ? "is-active" : string.Empty)"
+                    @onclick='() => _activeTab = "guide"'>
+                配置指南
+            </button>
+        </div>
+
+        @if (_activeTab == "guide")
+        {
+            <div class="ls-drawer-body ls-proto-guide-body">
+                <section class="ls-guide-card">
+                    <h4>1. 三种解析模式怎么选？</h4>
+                    <div class="ls-guide-mode-list">
+                        <div class="ls-guide-mode-item">
+                            <span class="ls-guide-badge is-accent">文本分隔</span>
+                            <p><strong>新手推荐</strong>：先填「行前缀」定位起点，再为每一段填「收尾符」（如 <code>,</code> 或 <code>}</code>），实时看到截出结果，完全不需要懂正则。</p>
+                        </div>
+                        <div class="ls-guide-mode-item">
+                            <span class="ls-guide-badge">正则提取</span>
+                            <p>适合格式灵活或多处提取的场景，用命名分组 <code>(?&lt;字段名&gt;...)</code> 即可直接产出字段。</p>
+                        </div>
+                        <div class="ls-guide-mode-item">
+                            <span class="ls-guide-badge">二进制帧</span>
+                            <p>适合定长/变长结构体协议（帧头 + <code>cmd</code> + 校验 + 长度 + 载荷），支持 <code>Sum8 / Xor8 / CRC16</code> 验包与多命令路由。</p>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="ls-guide-card">
+                    <h4>2. 文本分隔实战例子</h4>
+                    <div class="ls-guide-example">
+                        <div class="ls-guide-example-title">例 A：LoRa / AT 逗号分隔报文</div>
+                        <code class="ls-guide-code ls-mono">+LORADATA:-80, -3, 62421E066457, AA5F16EF..., 2386</code>
+                        <ul class="ls-guide-steps">
+                            <li><strong>行前缀</strong> 填 <code>+LORADATA:</code>，下方立即预览剩余内容。</li>
+                            <li><strong>默认分隔符</strong> 填 <code>,</code>，依次添加段：<code>lora.rssi</code>（数值）、<code>lora.snr</code>（数值）、<code>lora.mac</code>（文本）、<code>lora.payload</code>（HEX）。</li>
+                        </ul>
+                    </div>
+                    <div class="ls-guide-example">
+                        <div class="ls-guide-example-title">例 B：从混合文本中抠单个字段</div>
+                        <code class="ls-guide-code ls-mono">{"imu":{"ax":0.14},"temp":36.74}</code>
+                        <ul class="ls-guide-steps">
+                            <li><strong>行前缀</strong> 填 <code>"temp":</code>（包含冒号），预览会剩余 <code>36.74}</code>。</li>
+                            <li>第 1 段字段名填 <code>val0</code>，本段收尾符填 <code>}</code>，类型选「数值」，即可干净截出 <code>36.74</code>。</li>
+                        </ul>
+                    </div>
+                </section>
+
+                <section class="ls-guide-card">
+                    <h4>3. 多条规则与画板如何联动？</h4>
+                    <ul class="ls-guide-steps">
+                        <li><strong>并行生效</strong>：所有左侧开关打开（<code>生效中</code>）的规则会同时运行，并与内置 <code>JSON</code> / <code>NMEA</code> 解析自动合并到同一帧，不会互相覆盖。</li>
+                        <li><strong>按需停用</strong>：只想看某一套协议时，直接关掉其他规则左侧开关即可，无需删除。</li>
+                        <li><strong>全画板共享</strong>：解析出的字段名可直接填进本画板的「数据指标」「实时波形」「自定义日志表」；其中波形仅绘制数值字段，文本与 HEX 可在指标和日志表中展示。</li>
+                        <li><strong>快速验证</strong>：编辑规则时，点击「最近终端原始数据」里的任意一行即可一键试解析，立刻看到产出结果。</li>
+                    </ul>
+                </section>
+
+                <div class="ls-guide-actions">
+                    <button type="button" class="ls-btn-subtle is-accent" @onclick='() => _activeTab = "rules"'>
+                        去配置规则
+                    </button>
+                    <button type="button" class="ls-btn-subtle" @onclick="AddLoraExampleFromGuideAsync">
+                        导入 LoRa 示例
+                    </button>
+                    <button type="button" class="ls-btn-subtle" @onclick="AddBinaryExampleFromGuideAsync">
+                        导入二进制示例
+                    </button>
+                </div>
+            </div>
+        }
+        else
+        {
         <div class="ls-proto-drawer-toolbar">
             <button type="button" class="ls-btn-subtle is-accent" @onclick="() => AddRuleAsync(CustomProtocolKind.TextDelimited)">+ 文本分隔</button>
             <button type="button" class="ls-btn-subtle" @onclick="() => AddRuleAsync(CustomProtocolKind.RegexExtract)">+ 正则提取</button>
@@ -346,6 +436,7 @@
                 }
             }
         </div>
+        }
     </aside>
     </div>
 }
@@ -396,12 +487,41 @@
     [Parameter]
     public EventCallback OnClose { get; set; }
 
+    private string _activeTab = "rules";
+    private bool _backdropPointerDown;
     private string? _expandedRuleId;
     private string _sampleInput = string.Empty;
     private ParsedFrame? _sampleResult;
     private bool _sampleTested;
 
     private int EnabledRuleCount => Rules.Count(r => r.Enabled);
+
+    private void OnBackdropPointerDown() => _backdropPointerDown = true;
+
+    private void OnDrawerPointerDown() => _backdropPointerDown = false;
+
+    private Task OnBackdropClickAsync()
+    {
+        if (!_backdropPointerDown)
+        {
+            return Task.CompletedTask;
+        }
+
+        _backdropPointerDown = false;
+        return OnClose.InvokeAsync();
+    }
+
+    private async Task AddLoraExampleFromGuideAsync()
+    {
+        _activeTab = "rules";
+        await AddLoraExampleAsync();
+    }
+
+    private async Task AddBinaryExampleFromGuideAsync()
+    {
+        _activeTab = "rules";
+        await AddBinaryExampleAsync();
+    }
 
     private void ToggleExpand(string ruleId)
     {

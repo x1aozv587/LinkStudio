@@ -1,3 +1,5 @@
+@implements IAsyncDisposable
+
 <section class="ls-widget-card ls-field-table-widget" aria-label="@Title">
     <header class="ls-field-table-head">
         <span class="ls-widget-title-sm">@Title</span>
@@ -29,8 +31,21 @@
                 <tbody>
                     @foreach (var field in visible)
                     {
-                        <tr>
-                            <td class="ls-field-key">@field.Key</td>
+                        var isCopiedRow = string.Equals(_copiedKey, field.Key, StringComparison.Ordinal);
+                        <tr class="ls-copyable-row"
+                            @onclick="() => CopyFieldRowAsync(field)">
+                            <td class="ls-field-key">
+                                <button type="button"
+                                        class="ls-field-key-btn ls-mono"
+                                        @onclick:stopPropagation="true"
+                                        @onclick="() => CopyFieldKeyAsync(field.Key)">
+                                    <span>@field.Key</span>
+                                    @if (isCopiedRow)
+                                    {
+                                        <span class="ls-field-copied-tag" aria-label="已复制">✓</span>
+                                    }
+                                </button>
+                            </td>
                             <td class="ls-field-val">
                                 <span>@field.DisplayValue</span>
                                 @if (!string.IsNullOrEmpty(field.Unit))
@@ -48,6 +63,9 @@
 </section>
 
 @code {
+    [Inject]
+    private IJSRuntime JS { get; set; } = default!;
+
     [Parameter]
     public string Title { get; set; } = "实时字段表";
 
@@ -59,6 +77,65 @@
 
     [Parameter]
     public EventCallback<string?> FilterChanged { get; set; }
+
+    private IJSObjectReference? _jsModule;
+    private string? _copiedKey;
+    private CancellationTokenSource? _copyToastCts;
+
+    private Task CopyFieldKeyAsync(string fieldKey)
+        => CopyWithFeedbackAsync(fieldKey, fieldKey, checkSelection: false);
+
+    private Task CopyFieldRowAsync(LiveFieldState field)
+    {
+        var valuePart = string.IsNullOrEmpty(field.Unit)
+            ? field.DisplayValue
+            : $"{field.DisplayValue} {field.Unit}";
+        var line = $"{field.Key} = {valuePart}";
+        return CopyWithFeedbackAsync(field.Key, line, checkSelection: true);
+    }
+
+    private async Task CopyWithFeedbackAsync(string fieldKey, string text, bool checkSelection)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        try
+        {
+            _jsModule ??= await JS.InvokeAsync<IJSObjectReference>(
+                "import", "./_content/LinkStudio.UI/js/workbench.js");
+            var copied = checkSelection
+                ? await _jsModule.InvokeAsync<bool>("copyTextIfNoSelection", text)
+                : await _jsModule.InvokeAsync<bool>("copyTextToClipboard", text, false);
+            if (!copied)
+            {
+                return;
+            }
+
+            _copiedKey = fieldKey;
+            _copyToastCts?.Cancel();
+            _copyToastCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            _copyToastCts = cts;
+            StateHasChanged();
+
+            await Task.Delay(1000, cts.Token);
+            if (!cts.IsCancellationRequested && string.Equals(_copiedKey, fieldKey, StringComparison.Ordinal))
+            {
+                _copiedKey = null;
+                StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 快速连续点击其他行时由新的提示接管。
+        }
+        catch (Exception error)
+        {
+            Serilog.Log.Warning(error, "复制字段表内容到剪贴板失败: {FieldKey}", fieldKey);
+        }
+    }
 
     private Task OnFilterInput(ChangeEventArgs e)
     {
@@ -78,5 +155,22 @@
             .Where(f => f.Key.Contains(keyword, StringComparison.OrdinalIgnoreCase)
                 || f.DisplayValue.Contains(keyword, StringComparison.OrdinalIgnoreCase))
             .ToList();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _copyToastCts?.Cancel();
+        _copyToastCts?.Dispose();
+        if (_jsModule is not null)
+        {
+            try
+            {
+                await _jsModule.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+                // 页面断开时忽略前端模块释放异常。
+            }
+        }
     }
 }

@@ -4048,6 +4048,171 @@ input[type="number"] {
     width: min(540px, 95vw);
 }
 
+.ls-proto-drawer-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 18px;
+    border-bottom: 1px solid var(--ls-border);
+    background: var(--ls-bg-surface);
+    flex-shrink: 0;
+}
+
+.ls-proto-tab {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 9px 12px;
+    border: none;
+    background: transparent;
+    color: var(--ls-text-secondary);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    transition: color 0.14s ease, border-color 0.14s ease;
+}
+
+.ls-proto-tab:hover {
+    color: var(--ls-text-primary);
+}
+
+.ls-proto-tab.is-active {
+    color: var(--ls-accent);
+    border-bottom-color: var(--ls-accent);
+}
+
+.ls-proto-tab-count {
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    background: var(--ls-bg-elevated);
+    color: var(--ls-text-muted);
+}
+
+.ls-proto-tab.is-active .ls-proto-tab-count {
+    background: var(--ls-accent-soft);
+    color: var(--ls-accent);
+}
+
+.ls-proto-guide-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.ls-guide-card {
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--ls-bg-canvas);
+    border: 1px solid var(--ls-border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ls-guide-card h4 {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ls-text-primary);
+}
+
+.ls-guide-mode-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ls-guide-mode-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.ls-guide-mode-item p {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--ls-text-secondary);
+}
+
+.ls-guide-badge {
+    flex-shrink: 0;
+    padding: 2px 7px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--ls-bg-elevated);
+    color: var(--ls-text-secondary);
+    border: 1px solid var(--ls-border);
+    margin-top: 1px;
+}
+
+.ls-guide-badge.is-accent {
+    background: var(--ls-accent-soft);
+    color: var(--ls-accent);
+    border-color: var(--ls-accent-ring);
+}
+
+.ls-guide-example {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--ls-bg-surface);
+    border: 1px solid var(--ls-border);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.ls-guide-example-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ls-text-primary);
+}
+
+.ls-guide-code {
+    display: block;
+    padding: 5px 8px;
+    border-radius: 6px;
+    background: var(--ls-bg-canvas);
+    border: 1px solid var(--ls-border);
+    font-size: 11px;
+    color: var(--ls-text-primary);
+    overflow-x: auto;
+    white-space: nowrap;
+}
+
+.ls-guide-steps {
+    margin: 0;
+    padding-left: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--ls-text-secondary);
+}
+
+.ls-guide-steps code,
+.ls-guide-mode-item code {
+    padding: 0 4px;
+    border-radius: 4px;
+    background: var(--ls-bg-elevated);
+    color: var(--ls-text-primary);
+    font-size: 11px;
+}
+
+.ls-guide-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 2px;
+}
+
 .ls-proto-drawer-toolbar {
     display: flex;
     align-items: center;
@@ -4263,6 +4428,65 @@ input[type="number"] {
     color: var(--ls-rx);
     white-space: nowrap;
     flex-shrink: 0;
+}
+
+.ls-custom-ws-page {
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.ls-custom-ws-page input,
+.ls-custom-ws-page textarea,
+.ls-custom-ws-page .ls-custom-log-table td,
+.ls-custom-ws-page .ls-field-table td,
+.ls-custom-ws-page .ls-kpi-val,
+.ls-custom-ws-page .ls-guide-code,
+.ls-custom-ws-page .ls-sample-chip,
+.ls-custom-ws-page .ls-slice-text {
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.ls-copyable-row {
+    cursor: pointer;
+}
+
+.ls-copyable-row:hover td {
+    background: var(--ls-bg-elevated);
+}
+
+.ls-field-key-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 1px 5px;
+    margin: -1px -5px;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: inherit;
+    font-size: inherit;
+    font-weight: inherit;
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+}
+
+.ls-field-key-btn:hover {
+    background: var(--ls-accent-soft);
+}
+
+.ls-custom-log-table .ls-field-time {
+    white-space: nowrap;
+}
+
+.ls-field-copied-tag {
+    display: inline-block;
+    margin-left: 4px;
+    font-size: 11px;
+    font-weight: 800;
+    line-height: 1;
+    color: var(--ls-rx);
+    white-space: nowrap;
 }
 
 .ls-slice-rest {
