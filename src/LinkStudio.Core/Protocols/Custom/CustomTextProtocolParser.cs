@@ -225,6 +225,7 @@ namespace LinkStudio.Core.Protocols.Custom
             }
 
             var fields = new List<ParsedField>(rule.TextColumns.Count + 4);
+            List<(CustomTextColumnRule Col, byte[] Bytes)>? pendingChecksums = null;
             for (var i = 0; i < preview.Steps.Count; i++)
             {
                 var col = rule.TextColumns[i];
@@ -251,12 +252,29 @@ namespace LinkStudio.Core.Protocols.Custom
                     fields.Add(ParsedField.Text(col.Key, rawToken, col.Unit));
                 }
 
-                // 如果该列是十六进制载荷且配置了子字段规则，继续按字节偏移拆出内部结构化字段。
+                // 如果该列是十六进制载荷，按需拆出内部子字段并登记延迟校验计算（待同帧所有列解析完成后统一比对）。
                 if (col.Type == TextColumnType.Hex
-                    && col.SubBinaryFields.Count > 0
+                    && (col.SubBinaryFields.Count > 0 || col.Checksum is { Algorithm: not BinaryChecksumKind.None })
                     && DataHelper.TryParseHex(rawToken, out var subBytes, out _))
                 {
-                    CustomBinaryProtocolEngine.ExtractFields(subBytes, col.SubBinaryFields, fields);
+                    if (col.SubBinaryFields.Count > 0)
+                    {
+                        CustomBinaryProtocolEngine.ExtractFields(subBytes, col.SubBinaryFields, fields);
+                    }
+
+                    if (col.Checksum is { Algorithm: not BinaryChecksumKind.None })
+                    {
+                        pendingChecksums ??= [];
+                        pendingChecksums.Add((col, subBytes));
+                    }
+                }
+            }
+
+            if (pendingChecksums is not null)
+            {
+                foreach (var (col, hexBytes) in pendingChecksums)
+                {
+                    AppendHexChecksumFields(col, hexBytes, fields);
                 }
             }
 
@@ -274,6 +292,119 @@ namespace LinkStudio.Core.Protocols.Custom
                 RawText: line,
                 Fields: fields);
             return true;
+        }
+
+        public static bool TryComputeHexChecksum(
+            ReadOnlySpan<byte> bytes,
+            HexChecksumConfig config,
+            out ushort value,
+            out string formattedHex)
+        {
+            value = 0;
+            formattedHex = string.Empty;
+            if (bytes.Length == 0 || config.Algorithm == BinaryChecksumKind.None)
+            {
+                return false;
+            }
+
+            var start = Math.Clamp(config.StartOffset, 0, bytes.Length - 1);
+            var end = config.EndOffset.HasValue
+                ? (config.EndOffset.Value < 0 ? bytes.Length - 1 + config.EndOffset.Value : config.EndOffset.Value)
+                : bytes.Length - 1;
+            end = Math.Clamp(end, start, bytes.Length - 1);
+
+            var slice = bytes.Slice(start, end - start + 1);
+            value = BinaryChecksum.Compute(slice, config.Algorithm);
+            var width = BinaryChecksum.GetSize(config.Algorithm);
+            formattedHex = width == 1 ? $"0x{value:X2}" : $"0x{value:X4}";
+            return true;
+        }
+
+        private static void AppendHexChecksumFields(
+            CustomTextColumnRule col,
+            byte[] hexBytes,
+            List<ParsedField> fields)
+        {
+            var ck = col.Checksum;
+            if (ck is null || !TryComputeHexChecksum(hexBytes, ck, out var actual, out var hexDisplay))
+            {
+                return;
+            }
+
+            var outKey = string.IsNullOrWhiteSpace(ck.OutputKey)
+                ? $"{(string.IsNullOrWhiteSpace(col.Key) ? "hex" : col.Key)}.crc"
+                : ck.OutputKey.Trim();
+            fields.Add(ParsedField.Text(outKey, hexDisplay));
+
+            if (string.IsNullOrWhiteSpace(ck.CompareTarget))
+            {
+                return;
+            }
+
+            var width = BinaryChecksum.GetSize(ck.Algorithm);
+            var target = ck.CompareTarget.Trim();
+            var matched = false;
+
+            if (string.Equals(target, "$tail", StringComparison.OrdinalIgnoreCase))
+            {
+                if (width == 1 && hexBytes.Length >= 1)
+                {
+                    matched = hexBytes[^1] == (byte)actual;
+                }
+                else if (width == 2 && hexBytes.Length >= 2)
+                {
+                    var tailLe = (ushort)(hexBytes[^2] | (hexBytes[^1] << 8));
+                    var tailBe = (ushort)((hexBytes[^2] << 8) | hexBytes[^1]);
+                    matched = actual == tailLe || actual == tailBe;
+                }
+            }
+            else
+            {
+                for (var i = 0; i < fields.Count; i++)
+                {
+                    if (!string.Equals(fields[i].Key, target, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    matched = MatchesChecksumValue(actual, width, fields[i]);
+                    break;
+                }
+            }
+
+            fields.Add(ParsedField.Text($"{outKey}_ok", matched ? "OK" : "ERR"));
+        }
+
+        private static bool MatchesChecksumValue(ushort actual, int width, ParsedField field)
+        {
+            if (field.NumberValue.HasValue && Math.Abs(field.NumberValue.Value - actual) < 0.0001)
+            {
+                return true;
+            }
+
+            var raw = field.DisplayValue.Trim();
+            if (ushort.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var decVal) && decVal == actual)
+            {
+                return true;
+            }
+
+            var hexText = raw.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? raw[2..] : raw;
+            hexText = hexText.Replace(" ", string.Empty);
+            if (ushort.TryParse(hexText, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var hexVal))
+            {
+                if (hexVal == actual)
+                {
+                    return true;
+                }
+
+                if (width == 2)
+                {
+                    var swapped = (ushort)(((actual & 0xFF) << 8) | ((actual >> 8) & 0xFF));
+                    return hexVal == swapped;
+                }
+            }
+
+            return false;
         }
 
         private static bool TryParseRegex(
