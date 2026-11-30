@@ -4127,3 +4127,69 @@ input[type="number"] {
     background: var(--ls-bg-surface);
     border: 1px solid var(--ls-border);
 }
+
+.ls-slice-remainder {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 9px;
+    border-radius: 8px;
+    font-size: 11.5px;
+    overflow: hidden;
+}
+
+.ls-slice-remainder.is-ok {
+    background: var(--ls-accent-soft);
+    color: var(--ls-text-primary);
+}
+
+.ls-slice-remainder.is-bad {
+    background: var(--ls-danger-soft);
+    color: var(--ls-danger-text);
+}
+
+.ls-slice-tag {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--ls-accent);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.ls-slice-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ls-slice-col-block {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: var(--ls-bg-surface);
+    border: 1px solid var(--ls-border);
+}
+
+.ls-slice-step-preview {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 11px;
+    padding: 2px 2px 0;
+}
+
+.ls-slice-extracted {
+    color: var(--ls-rx);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.ls-slice-rest {
+    color: var(--ls-text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

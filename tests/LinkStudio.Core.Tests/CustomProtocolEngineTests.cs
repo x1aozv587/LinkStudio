@@ -31,6 +31,34 @@ namespace LinkStudio.Core.Tests
         }
 
         [Fact]
+        public void CustomTextProtocolParser_SupportsPerSegmentEndDelimiterAndLivePreview()
+        {
+            var rule = new CustomProtocolRule
+            {
+                Name = "逐段裁剪示例",
+                Kind = CustomProtocolKind.TextDelimited,
+                LinePrefix = "\"temp\":",
+                Delimiter = ",",
+                TextColumns =
+                [
+                    new CustomTextColumnRule { Index = 0, Key = "temp", Type = TextColumnType.Number, EndDelimiter = "}", Unit = "°C" }
+                ]
+            };
+
+            var line = "{\"imu\":{\"ax\":0.149},\"temp\": 36.74}";
+            var preview = CustomTextProtocolParser.PreviewTextDelimited(rule, line);
+
+            Assert.True(preview.PrefixMatched);
+            Assert.Equal(" 36.74}", preview.RemainderAfterPrefix);
+            Assert.Single(preview.Steps);
+            Assert.Equal("36.74", preview.Steps[0].Extracted);
+            Assert.Equal(string.Empty, preview.Steps[0].RemainderAfter);
+
+            Assert.True(CustomTextProtocolParser.TryParseSampleText(rule, line, out var parsed));
+            Assert.Equal(36.74, parsed!.Fields.First(f => f.Key == "temp").NumberValue);
+        }
+
+        [Fact]
         public void CustomTextProtocolParser_ExtractsRegexNamedGroups()
         {
             var rule = new CustomProtocolRule
