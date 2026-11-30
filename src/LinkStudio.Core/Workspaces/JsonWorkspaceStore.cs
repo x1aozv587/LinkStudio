@@ -192,6 +192,7 @@ namespace LinkStudio.Core.Workspaces
             }
 
             doc.Widgets ??= [];
+            doc.ProtocolRules ??= [];
             foreach (var widget in doc.Widgets)
             {
                 if (string.IsNullOrWhiteSpace(widget.Id))
@@ -202,6 +203,8 @@ namespace LinkStudio.Core.Workspaces
                 widget.ColSpan = Math.Clamp(widget.ColSpan, 3, 12);
                 widget.DataSourceId = string.IsNullOrWhiteSpace(widget.DataSourceId) ? "*" : widget.DataSourceId.Trim();
                 widget.BoundFields ??= [];
+                widget.LogColumns ??= [];
+                widget.LogColorRules ??= [];
             }
         }
 

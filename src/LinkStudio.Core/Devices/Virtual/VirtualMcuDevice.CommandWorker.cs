@@ -1,4 +1,6 @@
 ﻿using LinkStudio.Core.Bus;
+using LinkStudio.Core.Protocols.Custom;
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 
@@ -201,6 +203,8 @@ namespace LinkStudio.Core.Devices.Virtual
             {
                 VirtualMcuSimulationMode.SimulatedImuJson => BuildSimulatedImuJsonBytes(step),
                 VirtualMcuSimulationMode.SimulatedGnssNmea => BuildSimulatedGnssNmeaBytes(step),
+                VirtualMcuSimulationMode.SimulatedLoraAt => BuildSimulatedLoraAtBytes(step),
+                VirtualMcuSimulationMode.SimulatedBinaryPack => BuildSimulatedBinaryPackBytes(step),
                 _ => Encoding.UTF8.GetBytes("Virtual MCU tick")
             };
 
@@ -333,6 +337,89 @@ namespace LinkStudio.Core.Devices.Virtual
             sb.Append('*');
             sb.Append(checksum.ToString("X2", CultureInfo.InvariantCulture));
             sb.Append("\r\n");
+        }
+
+        private static byte[] BuildSimulatedLoraAtBytes(long step)
+        {
+            var rssi = (int)Math.Round(-82 + Math.Sin(step * 0.25) * 9);
+            var snr = (int)Math.Round(-5 + Math.Cos(step * 0.2) * 4);
+            var seq = 2360 + step;
+            var pktType = (byte)((step % 3) + 1);
+            var line = string.Create(
+                CultureInfo.InvariantCulture,
+                $"+LORADATA:{rssi}, {snr}, 62421E066457, AA5F16EF0083{pktType:X2}000042621E066457414EC46CE45FDF, {seq}\r\nOK\r\n");
+            return Encoding.ASCII.GetBytes(line);
+        }
+
+        private static byte[] BuildSimulatedBinaryPackBytes(long step)
+        {
+            // 同时打包一帧 cmd=0x01 二进制日志与一帧 cmd=0x03 二进制 IMU 遥测，验证单条串口二进制多路分流。
+            var logFrame = BuildBinaryLogFrame(step);
+            var imuFrame = BuildBinaryImuFrame(step);
+            var combined = new byte[logFrame.Length + imuFrame.Length];
+            Buffer.BlockCopy(logFrame, 0, combined, 0, logFrame.Length);
+            Buffer.BlockCopy(imuFrame, 0, combined, logFrame.Length, imuFrame.Length);
+            return combined;
+        }
+
+        private static byte[] BuildBinaryLogFrame(long step)
+        {
+            byte level = (step % 7) switch
+            {
+                0 => 0, // DEBUG
+                5 => 2, // WARN
+                6 => 3, // ERROR
+                _ => 1  // INFO
+            };
+            ushort tag = (ushort)((step % 4) + 1);
+            var msgText = level switch
+            {
+                0 => $"adc sample tick={step} raw={1020 + (step % 15)}",
+                2 => $"battery voltage low: {(3.35 - (step % 4) * 0.04):F2}V",
+                3 => $"sensor bus timeout retry #{(step % 3) + 1}",
+                _ => $"heartbeat ok seq={step} heap=42KB"
+            };
+
+            var msgBytes = Encoding.UTF8.GetBytes(msgText);
+            var data = new byte[7 + msgBytes.Length];
+            data[0] = level;
+            BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(1, 4), (uint)(10000 + step * 250));
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(5, 2), tag);
+            Buffer.BlockCopy(msgBytes, 0, data, 7, msgBytes.Length);
+
+            return WrapBinaryPackFrame(cmd: 0x01, data);
+        }
+
+        private static byte[] BuildBinaryImuFrame(long step)
+        {
+            var t = step * 0.25;
+            var ax = (short)Math.Round(Math.Sin(t) * 1200);
+            var ay = (short)Math.Round(Math.Cos(t * 0.8) * 950);
+            var az = (short)Math.Round(9810 + Math.Sin(t * 0.4) * 280);
+            var temp = (short)Math.Round(3650 + Math.Sin(t * 0.15) * 120);
+
+            var data = new byte[8];
+            BinaryPrimitives.WriteInt16LittleEndian(data.AsSpan(0, 2), ax);
+            BinaryPrimitives.WriteInt16LittleEndian(data.AsSpan(2, 2), ay);
+            BinaryPrimitives.WriteInt16LittleEndian(data.AsSpan(4, 2), az);
+            BinaryPrimitives.WriteInt16LittleEndian(data.AsSpan(6, 2), temp);
+
+            return WrapBinaryPackFrame(cmd: 0x03, data);
+        }
+
+        private static byte[] WrapBinaryPackFrame(byte cmd, byte[] data)
+        {
+            // 帧结构：AA 55 + cmd(1) + crc16(2, 跳过自身计算) + len(1) + data[len]
+            var frame = new byte[6 + data.Length];
+            frame[0] = 0xAA;
+            frame[1] = 0x55;
+            frame[2] = cmd;
+            frame[5] = (byte)data.Length;
+            Buffer.BlockCopy(data, 0, frame, 6, data.Length);
+
+            var crc = BinaryChecksum.ComputeCrc16Modbus(frame, skipOffset: 3, skipLength: 2);
+            BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(3, 2), crc);
+            return frame;
         }
 
         private void StartTimer(UInt32 intervalMS )

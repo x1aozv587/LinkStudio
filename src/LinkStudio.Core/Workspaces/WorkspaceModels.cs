@@ -1,3 +1,5 @@
+using LinkStudio.Core.Protocols.Custom;
+
 namespace LinkStudio.Core.Workspaces
 {
     /// <summary>
@@ -11,7 +13,7 @@ namespace LinkStudio.Core.Workspaces
         Waveform = 0,
 
         /// <summary>
-        /// 单字段 KPI 数值卡（大字号数值 + 迷你折线 + 极值均值）。
+        /// 数据指标组（支持绑定多个数值字段并以紧凑小格平铺）。
         /// </summary>
         KpiCard = 1,
 
@@ -28,7 +30,43 @@ namespace LinkStudio.Core.Workspaces
         /// <summary>
         /// 实时结构化字段表（可按关键词筛选）。
         /// </summary>
-        FieldTable = 4
+        FieldTable = 4,
+
+        /// <summary>
+        /// 自定义列结构化日志表（支持自定义表头、字段绑定、条件着色与内置搜索）。
+        /// </summary>
+        LogTable = 5
+    }
+
+    public sealed class LogColumnConfig
+    {
+        public string Header { get; set; } = string.Empty;
+
+        public string FieldKey { get; set; } = string.Empty;
+
+        public int WidthPx { get; set; }
+    }
+
+    public enum ColorMatchOperator
+    {
+        Equals = 0,
+        Contains = 1,
+        LessThan = 2,
+        LessOrEqual = 3,
+        GreaterThan = 4,
+        GreaterOrEqual = 5
+    }
+
+    public sealed class LogColorRule
+    {
+        public string FieldKey { get; set; } = string.Empty;
+
+        public ColorMatchOperator Operator { get; set; } = ColorMatchOperator.Equals;
+
+        public string MatchValue { get; set; } = string.Empty;
+
+        // 可选颜色键：sky / emerald / amber / danger / violet / muted
+        public string ColorKey { get; set; } = "sky";
     }
 
     /// <summary>
@@ -54,6 +92,13 @@ namespace LinkStudio.Core.Workspaces
 
         // 字段表组件可选的筛选关键词。
         public string? FieldFilter { get; set; }
+
+        // 日志表组件的自定义列、条件着色规则与可选帧类型过滤。
+        public List<LogColumnConfig> LogColumns { get; set; } = [];
+
+        public List<LogColorRule> LogColorRules { get; set; } = [];
+
+        public string? LogFrameTypeFilter { get; set; }
 
         public static WidgetConfig CreateDefault(WidgetKind type) => type switch
         {
@@ -87,6 +132,26 @@ namespace LinkStudio.Core.Workspaces
                 Title = "实时字段表",
                 ColSpan = 6
             },
+            WidgetKind.LogTable => new WidgetConfig
+            {
+                Type = WidgetKind.LogTable,
+                Title = "自定义日志表",
+                ColSpan = 12,
+                LogColumns =
+                [
+                    new LogColumnConfig { Header = "级别", FieldKey = "log.level", WidthPx = 76 },
+                    new LogColumnConfig { Header = "时间戳", FieldKey = "log.ts", WidthPx = 104 },
+                    new LogColumnConfig { Header = "模块", FieldKey = "log.tag", WidthPx = 88 },
+                    new LogColumnConfig { Header = "内容", FieldKey = "log.msg" }
+                ],
+                LogColorRules =
+                [
+                    new LogColorRule { FieldKey = "log.level", MatchValue = "DEBUG", ColorKey = "muted" },
+                    new LogColorRule { FieldKey = "log.level", MatchValue = "INFO", ColorKey = "sky" },
+                    new LogColorRule { FieldKey = "log.level", MatchValue = "WARN", ColorKey = "amber" },
+                    new LogColorRule { FieldKey = "log.level", MatchValue = "ERROR", ColorKey = "danger" }
+                ]
+            },
             _ => new WidgetConfig { Type = type }
         };
     }
@@ -110,6 +175,9 @@ namespace LinkStudio.Core.Workspaces
         public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 
         public List<WidgetConfig> Widgets { get; set; } = [];
+
+        // 归属于当前画板的自定义协议解析规则（随 .linkworkspace 一同保存与导出分享）。
+        public List<CustomProtocolRule> ProtocolRules { get; set; } = [];
 
         public static WorkspaceDocument CreateBlank(string? name = null) => new()
         {
@@ -162,6 +230,86 @@ namespace LinkStudio.Core.Workspaces
                     Title = "海拔与 HDOP 趋势",
                     ColSpan = 12,
                     BoundFields = ["gga.altitude", "gga.hdop"]
+                }
+            ]
+        };
+
+        public static WorkspaceDocument CreateLoraAtTemplate(string? name = null) => new()
+        {
+            Name = string.IsNullOrWhiteSpace(name) ? "LoRa AT 监控" : name.Trim(),
+            ProtocolRules = [CustomProtocolRule.CreateLoraAtExample()],
+            Widgets =
+            [
+                new WidgetConfig
+                {
+                    Type = WidgetKind.KpiCard,
+                    Title = "LoRa 信号指标",
+                    ColSpan = 12,
+                    BoundFields = ["lora.rssi", "lora.snr", "lora.seq"]
+                },
+                new WidgetConfig
+                {
+                    Type = WidgetKind.LogTable,
+                    Title = "LoRa 报文表",
+                    ColSpan = 12,
+                    LogColumns =
+                    [
+                        new LogColumnConfig { Header = "RSSI", FieldKey = "lora.rssi", WidthPx = 86 },
+                        new LogColumnConfig { Header = "SNR", FieldKey = "lora.snr", WidthPx = 76 },
+                        new LogColumnConfig { Header = "设备 MAC", FieldKey = "lora.mac", WidthPx = 136 },
+                        new LogColumnConfig { Header = "包头", FieldKey = "lora.head", WidthPx = 76 },
+                        new LogColumnConfig { Header = "载荷 HEX", FieldKey = "lora.payload" },
+                        new LogColumnConfig { Header = "序号", FieldKey = "lora.seq", WidthPx = 80 }
+                    ],
+                    LogColorRules =
+                    [
+                        new LogColorRule { FieldKey = "lora.snr", Operator = ColorMatchOperator.LessThan, MatchValue = "-4", ColorKey = "danger" },
+                        new LogColorRule { FieldKey = "lora.rssi", Operator = ColorMatchOperator.LessThan, MatchValue = "-86", ColorKey = "amber" }
+                    ]
+                },
+                new WidgetConfig
+                {
+                    Type = WidgetKind.Waveform,
+                    Title = "RSSI / SNR 趋势",
+                    ColSpan = 12,
+                    BoundFields = ["lora.rssi", "lora.snr"]
+                }
+            ]
+        };
+
+        public static WorkspaceDocument CreateBinaryLogTemplate(string? name = null) => new()
+        {
+            Name = string.IsNullOrWhiteSpace(name) ? "二进制日志助手" : name.Trim(),
+            ProtocolRules = [CustomProtocolRule.CreateBinaryPackExample()],
+            Widgets =
+            [
+                new WidgetConfig
+                {
+                    Type = WidgetKind.LogTable,
+                    Title = "结构化日志（cmd=0x01）",
+                    ColSpan = 12,
+                    LogFrameTypeFilter = "二进制日志",
+                    LogColumns =
+                    [
+                        new LogColumnConfig { Header = "级别", FieldKey = "log.level", WidthPx = 76 },
+                        new LogColumnConfig { Header = "时间戳", FieldKey = "log.ts", WidthPx = 108 },
+                        new LogColumnConfig { Header = "模块", FieldKey = "log.tag", WidthPx = 88 },
+                        new LogColumnConfig { Header = "日志内容", FieldKey = "log.msg" }
+                    ],
+                    LogColorRules =
+                    [
+                        new LogColorRule { FieldKey = "log.level", MatchValue = "DEBUG", ColorKey = "muted" },
+                        new LogColorRule { FieldKey = "log.level", MatchValue = "INFO", ColorKey = "sky" },
+                        new LogColorRule { FieldKey = "log.level", MatchValue = "WARN", ColorKey = "amber" },
+                        new LogColorRule { FieldKey = "log.level", MatchValue = "ERROR", ColorKey = "danger" }
+                    ]
+                },
+                new WidgetConfig
+                {
+                    Type = WidgetKind.Waveform,
+                    Title = "二进制 IMU 遥测（cmd=0x03）",
+                    ColSpan = 12,
+                    BoundFields = ["bin.ax", "bin.ay", "bin.az"]
                 }
             ]
         };

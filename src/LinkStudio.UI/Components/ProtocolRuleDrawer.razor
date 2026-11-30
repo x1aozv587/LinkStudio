@@ -1,0 +1,544 @@
+@using System.Globalization
+@using LinkStudio.Core.Protocols
+@using LinkStudio.Core.Protocols.Custom
+
+@if (IsOpen)
+{
+    <div class="ls-drawer-backdrop is-open ls-fixed-backdrop" @onclick="OnClose">
+        <aside class="ls-drawer ls-drawer-wide ls-proto-drawer" aria-label="画板协议规则配置" @onclick:stopPropagation="true">
+        <header class="ls-drawer-header">
+            <div>
+                <h3>画板协议规则</h3>
+                <p class="ls-drawer-subtitle">规则归属当前画板，解析出的字段自动供本画板 KPI、波形与日志表共用。</p>
+            </div>
+            <button type="button" class="ls-icon-btn" aria-label="关闭" @onclick="OnClose">×</button>
+        </header>
+
+        <div class="ls-proto-drawer-toolbar">
+            <button type="button" class="ls-btn-subtle is-accent" @onclick="() => AddRuleAsync(CustomProtocolKind.TextDelimited)">+ 文本分隔</button>
+            <button type="button" class="ls-btn-subtle" @onclick="() => AddRuleAsync(CustomProtocolKind.RegexExtract)">+ 正则提取</button>
+            <button type="button" class="ls-btn-subtle" @onclick="() => AddRuleAsync(CustomProtocolKind.BinaryFrame)">+ 二进制帧</button>
+            <button type="button" class="ls-link-btn" @onclick="AddLoraExampleAsync">LoRa 示例</button>
+            <button type="button" class="ls-link-btn" @onclick="AddBinaryExampleAsync">二进制示例</button>
+        </div>
+
+        <div class="ls-drawer-body ls-proto-drawer-body">
+            @if (Rules.Count == 0)
+            {
+                <div class="ls-empty-state">
+                    <div class="ls-empty-title">暂无自定义协议规则</div>
+                    <p class="ls-empty-hint">
+                        点击上方按钮新建文本分隔（如 <code>+LORADATA:a,b,c</code>）、正则提取或二进制结构体规则，或点「LoRa 示例 / 二进制示例」一键体验。
+                    </p>
+                </div>
+            }
+            else
+            {
+                @for (var rIdx = 0; rIdx < Rules.Count; rIdx++)
+                {
+                    var rule = Rules[rIdx];
+                    var isExpanded = string.Equals(_expandedRuleId, rule.Id, StringComparison.Ordinal);
+
+                    <div class="ls-proto-rule-card">
+                        <div class="ls-proto-rule-head">
+                            <label class="ls-switch ls-switch-sm" title="@(rule.Enabled ? "已启用" : "已停用")">
+                                <input type="checkbox" checked="@rule.Enabled" @onchange="e => ToggleRuleEnabledAsync(rule, e)" />
+                                <span class="ls-switch-track"></span>
+                            </label>
+
+                            <input class="ls-input ls-proto-name-input"
+                                   type="text"
+                                   value="@rule.Name"
+                                   @oninput="e => MutateAsync(() => rule.Name = e.Value?.ToString() ?? string.Empty)" />
+
+                            <span class="ls-badge-muted">@GetKindLabel(rule.Kind)</span>
+
+                            <button type="button"
+                                    class="ls-btn-subtle"
+                                    @onclick="() => ToggleExpand(rule.Id)">
+                                @(isExpanded ? "收起" : "编辑")
+                            </button>
+
+                            <button type="button"
+                                    class="ls-icon-btn ls-icon-btn-sm ls-btn-danger-icon"
+                                    title="删除规则"
+                                    @onclick="() => RemoveRuleAsync(rule.Id)">
+                                ×
+                            </button>
+                        </div>
+
+                        @if (isExpanded)
+                        {
+                            <div class="ls-proto-rule-body">
+                                @if (rule.Kind == CustomProtocolKind.TextDelimited)
+                                {
+                                    <div class="ls-proto-form-grid">
+                                        <label class="ls-proto-field">
+                                            <span>行前缀（可选）</span>
+                                            <input class="ls-input ls-mono"
+                                                   type="text"
+                                                   placeholder="如 +LORADATA:"
+                                                   value="@rule.LinePrefix"
+                                                   @oninput="e => MutateAsync(() => rule.LinePrefix = e.Value?.ToString() ?? string.Empty)" />
+                                        </label>
+                                        <label class="ls-proto-field">
+                                            <span>分隔符</span>
+                                            <input class="ls-input ls-mono"
+                                                   type="text"
+                                                   placeholder=","
+                                                   value="@rule.Delimiter"
+                                                   @oninput="e => MutateAsync(() => rule.Delimiter = e.Value?.ToString() ?? string.Empty)" />
+                                        </label>
+                                    </div>
+
+                                    <div class="ls-log-config-subhead">
+                                        <span>分列字段映射</span>
+                                        <button type="button" class="ls-link-btn" @onclick="() => AddTextColumnAsync(rule)">+ 添加列</button>
+                                    </div>
+
+                                    @for (var cIdx = 0; cIdx < rule.TextColumns.Count; cIdx++)
+                                    {
+                                        var col = rule.TextColumns[cIdx];
+                                        var idxCopy = cIdx;
+                                        <div class="ls-proto-col-row">
+                                            <input class="ls-input ls-xs-input ls-mono"
+                                                   type="number"
+                                                   min="0"
+                                                   title="第几列（从 0 开始）"
+                                                   value="@col.Index"
+                                                   @oninput="e => MutateIntAsync(e, v => col.Index = Math.Max(0, v))" />
+                                            <input class="ls-input ls-sm-input ls-mono"
+                                                   type="text"
+                                                   placeholder="字段名"
+                                                   value="@col.Key"
+                                                   @oninput="e => MutateAsync(() => col.Key = e.Value?.ToString() ?? string.Empty)" />
+                                            <LinkSelect TValue="TextColumnType"
+                                                        Options="_textColTypeOptions"
+                                                        Value="col.Type"
+                                                        ValueChanged="v => MutateAsync(() => col.Type = v)"
+                                                        CssClass="ls-type-select"
+                                                        AriaLabel="列类型" />
+                                            <input class="ls-input ls-xs-input"
+                                                   type="text"
+                                                   placeholder="单位"
+                                                   value="@col.Unit"
+                                                   @oninput="e => MutateAsync(() => col.Unit = e.Value?.ToString())" />
+                                            <button type="button"
+                                                    class="ls-icon-btn ls-icon-btn-sm ls-btn-danger-icon"
+                                                    @onclick="() => RemoveTextColumnAsync(rule, idxCopy)">
+                                                ×
+                                            </button>
+                                        </div>
+                                    }
+                                }
+                                else if (rule.Kind == CustomProtocolKind.RegexExtract)
+                                {
+                                    <label class="ls-proto-field">
+                                        <span>正则表达式（使用命名分组 <code>(?&lt;字段名&gt;...)</code>）</span>
+                                        <input class="ls-input ls-mono"
+                                               type="text"
+                                               placeholder="\[(?<level>\w+)\]\s+temp=(?<temp>-?\d+\.?\d*)"
+                                               value="@rule.RegexPattern"
+                                               @oninput="e => MutateAsync(() => rule.RegexPattern = e.Value?.ToString() ?? string.Empty)" />
+                                    </label>
+                                }
+                                else if (rule.Kind == CustomProtocolKind.BinaryFrame)
+                                {
+                                    <div class="ls-proto-form-grid">
+                                        <label class="ls-proto-field">
+                                            <span>帧头 HEX（可选）</span>
+                                            <input class="ls-input ls-mono"
+                                                   type="text"
+                                                   placeholder="AA 55"
+                                                   value="@rule.SyncHeaderHex"
+                                                   @oninput="e => MutateAsync(() => rule.SyncHeaderHex = e.Value?.ToString() ?? string.Empty)" />
+                                        </label>
+                                        <label class="ls-proto-field">
+                                            <span>校验算法</span>
+                                            <LinkSelect TValue="BinaryChecksumKind"
+                                                        Options="_checksumOptions"
+                                                        Value="rule.ChecksumKind"
+                                                        ValueChanged="v => MutateAsync(() => rule.ChecksumKind = v)"
+                                                        AriaLabel="校验算法" />
+                                        </label>
+                                        <label class="ls-proto-field">
+                                            <span>Cmd 偏移 / 长度偏移 / 载荷偏移</span>
+                                            <div class="ls-triple-inputs ls-mono">
+                                                <input class="ls-input" type="number" min="0" title="Cmd 字节偏移" value="@rule.CmdOffset" @oninput="e => MutateIntAsync(e, v => rule.CmdOffset = v)" />
+                                                <input class="ls-input" type="number" min="0" title="Length 字节偏移" value="@rule.LengthOffset" @oninput="e => MutateIntAsync(e, v => rule.LengthOffset = v)" />
+                                                <input class="ls-input" type="number" min="0" title="Payload 起始偏移" value="@rule.PayloadOffset" @oninput="e => MutateIntAsync(e, v => rule.PayloadOffset = v)" />
+                                            </div>
+                                        </label>
+                                        <label class="ls-proto-field">
+                                            <span>校验位置偏移（或勾帧尾）</span>
+                                            <div class="ls-triple-inputs ls-mono">
+                                                <input class="ls-input" type="number" min="0" disabled="@rule.ChecksumAtEnd" value="@rule.ChecksumOffset" @oninput="e => MutateIntAsync(e, v => rule.ChecksumOffset = v)" />
+                                                <label class="ls-preset-check">
+                                                    <input type="checkbox" checked="@rule.ChecksumAtEnd" @onchange="e => MutateAsync(() => rule.ChecksumAtEnd = e.Value is bool b && b)" />
+                                                    <span class="ls-preset-check-label">帧尾</span>
+                                                </label>
+                                            </div>
+                                        </label>
+                                    </div>
+
+                                    <div class="ls-log-config-subhead">
+                                        <span>按 Cmd 条件解包规则</span>
+                                        <button type="button" class="ls-link-btn" @onclick="() => AddCommandRuleAsync(rule)">+ 添加 Cmd</button>
+                                    </div>
+
+                                    @foreach (var cmd in rule.CommandRules)
+                                    {
+                                        <div class="ls-cmd-subcard">
+                                            <div class="ls-proto-col-row">
+                                                <span class="ls-inline-label ls-mono">0x</span>
+                                                <input class="ls-input ls-xs-input ls-mono"
+                                                       type="text"
+                                                       value="@cmd.CommandId.ToString("X2")"
+                                                       @oninput="e => MutateHexCmdAsync(cmd, e)" />
+                                                <input class="ls-input ls-sm-input"
+                                                       type="text"
+                                                       placeholder="命令名称"
+                                                       value="@cmd.Name"
+                                                       @oninput="e => MutateAsync(() => cmd.Name = e.Value?.ToString() ?? string.Empty)" />
+                                                <button type="button" class="ls-link-btn" @onclick="() => AddBinaryFieldAsync(cmd)">+ 字段</button>
+                                                <button type="button"
+                                                        class="ls-icon-btn ls-icon-btn-sm ls-btn-danger-icon"
+                                                        @onclick="() => RemoveCommandRuleAsync(rule, cmd)">
+                                                    ×
+                                                </button>
+                                            </div>
+
+                                            @for (var fIdx = 0; fIdx < cmd.Fields.Count; fIdx++)
+                                            {
+                                                var field = cmd.Fields[fIdx];
+                                                var fieldIdx = fIdx;
+                                                <div class="ls-proto-col-row">
+                                                    <input class="ls-input ls-xs-input ls-mono"
+                                                           type="number"
+                                                           min="0"
+                                                           title="相对载荷偏移"
+                                                           value="@field.Offset"
+                                                           @oninput="e => MutateIntAsync(e, v => field.Offset = Math.Max(0, v))" />
+                                                    <input class="ls-input ls-sm-input ls-mono"
+                                                           type="text"
+                                                           placeholder="字段名"
+                                                           value="@field.Key"
+                                                           @oninput="e => MutateAsync(() => field.Key = e.Value?.ToString() ?? string.Empty)" />
+                                                    <LinkSelect TValue="BinaryFieldType"
+                                                                Options="_binFieldTypeOptions"
+                                                                Value="field.DataType"
+                                                                ValueChanged="v => MutateAsync(() => field.DataType = v)"
+                                                                CssClass="ls-type-select"
+                                                                AriaLabel="字段类型" />
+                                                    <button type="button"
+                                                            class="ls-icon-btn ls-icon-btn-sm ls-btn-danger-icon"
+                                                            @onclick="() => RemoveBinaryFieldAsync(cmd, fieldIdx)">
+                                                        ×
+                                                    </button>
+                                                </div>
+                                            }
+                                        </div>
+                                    }
+                                }
+
+                                <!-- 最近终端原始数据参考条：边对照终端报文边调协议，点击任意一条直接填入试解析 -->
+                                @{
+                                    var recentRx = GetRecentTerminalSamples(rule.Kind);
+                                }
+                                @if (recentRx.Count > 0)
+                                {
+                                    <div class="ls-drawer-rx-preview">
+                                        <div class="ls-drawer-rx-head">
+                                            <span>最近终端原始数据（点击填入试解析）</span>
+                                            <button type="button" class="ls-link-btn" @onclick="StateHasChanged">刷新</button>
+                                        </div>
+                                        <div class="ls-drawer-rx-list ls-mono">
+                                            @foreach (var sample in recentRx)
+                                            {
+                                                var sampleCopy = sample;
+                                                <button type="button"
+                                                        class="ls-drawer-rx-item"
+                                                        title="点击填入下方试解析框"
+                                                        @onclick="() => UseTerminalSample(rule, sampleCopy)">
+                                                    @sample
+                                                </button>
+                                            }
+                                        </div>
+                                    </div>
+                                }
+
+                                <!-- 即时试解析验证框 -->
+                                <div class="ls-sample-tester">
+                                    <div class="ls-sample-tester-row">
+                                        <input class="ls-input ls-mono"
+                                               type="text"
+                                               placeholder="@(rule.Kind == CustomProtocolKind.BinaryFrame ? "粘贴 HEX 帧试解析，如 AA 55 01 ..." : "粘贴样例文本试解析，如 +LORADATA:-83, -6, ...")"
+                                               @bind="_sampleInput" />
+                                        <button type="button" class="ls-btn-subtle is-accent" @onclick="() => RunSampleTest(rule)">
+                                            试解析
+                                        </button>
+                                    </div>
+
+                                    @if (_sampleResult is not null)
+                                    {
+                                        <div class="ls-sample-result ls-mono @(_sampleResult.IsValid ? "is-ok" : "is-bad")">
+                                            @if (!_sampleResult.IsValid)
+                                            {
+                                                <span>解析失败：@_sampleResult.ErrorMessage</span>
+                                            }
+                                            else
+                                            {
+                                                @foreach (var f in _sampleResult.Fields)
+                                                {
+                                                    <span class="ls-sample-chip">@f.Key = <strong>@f.DisplayValue@f.Unit</strong></span>
+                                                }
+                                            }
+                                        </div>
+                                    }
+                                    else if (_sampleTested && _sampleResult is null)
+                                    {
+                                        <div class="ls-sample-result is-bad ls-mono">未匹配当前规则，请检查前缀、分隔符或帧结构。</div>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            }
+        </div>
+    </aside>
+    </div>
+}
+
+@code {
+    private static readonly IReadOnlyList<LinkSelect<TextColumnType>.SelectOption> _textColTypeOptions =
+    [
+        new(TextColumnType.Text, "文本"),
+        new(TextColumnType.Number, "数值"),
+        new(TextColumnType.Hex, "HEX")
+    ];
+
+    private static readonly IReadOnlyList<LinkSelect<BinaryChecksumKind>.SelectOption> _checksumOptions =
+    [
+        new(BinaryChecksumKind.None, "无校验"),
+        new(BinaryChecksumKind.Sum8, "Sum8"),
+        new(BinaryChecksumKind.Xor8, "Xor8"),
+        new(BinaryChecksumKind.Crc16Modbus, "CRC16-Modbus"),
+        new(BinaryChecksumKind.Crc16Ccitt, "CRC16-CCITT")
+    ];
+
+    private static readonly IReadOnlyList<LinkSelect<BinaryFieldType>.SelectOption> _binFieldTypeOptions =
+    [
+        new(BinaryFieldType.UInt8, "u8"),
+        new(BinaryFieldType.Int8, "i8"),
+        new(BinaryFieldType.UInt16, "u16"),
+        new(BinaryFieldType.Int16, "i16"),
+        new(BinaryFieldType.UInt32, "u32"),
+        new(BinaryFieldType.Int32, "i32"),
+        new(BinaryFieldType.Float32, "f32"),
+        new(BinaryFieldType.RestUtf8, "剩余文本"),
+        new(BinaryFieldType.Utf8String, "定长文本"),
+        new(BinaryFieldType.HexBytes, "HEX")
+    ];
+
+    [Inject]
+    private TerminalSessionHub SessionHub { get; set; } = default!;
+
+    [Parameter]
+    public bool IsOpen { get; set; }
+
+    [Parameter]
+    public List<CustomProtocolRule> Rules { get; set; } = [];
+
+    [Parameter]
+    public EventCallback OnRulesChanged { get; set; }
+
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    private string? _expandedRuleId;
+    private string _sampleInput = string.Empty;
+    private ParsedFrame? _sampleResult;
+    private bool _sampleTested;
+
+    private void ToggleExpand(string ruleId)
+    {
+        _expandedRuleId = string.Equals(_expandedRuleId, ruleId, StringComparison.Ordinal) ? null : ruleId;
+        _sampleResult = null;
+        _sampleTested = false;
+    }
+
+    private async Task AddRuleAsync(CustomProtocolKind kind)
+    {
+        var rule = kind switch
+        {
+            CustomProtocolKind.TextDelimited => new CustomProtocolRule
+            {
+                Name = "文本分隔协议",
+                Kind = CustomProtocolKind.TextDelimited,
+                LinePrefix = "+DATA:",
+                Delimiter = ",",
+                TextColumns = [new CustomTextColumnRule { Index = 0, Key = "val0", Type = TextColumnType.Number }]
+            },
+            CustomProtocolKind.RegexExtract => new CustomProtocolRule
+            {
+                Name = "正则提取协议",
+                Kind = CustomProtocolKind.RegexExtract,
+                RegexPattern = @"""?temp""?\s*[:=]\s*(?<temp>-?\d+\.?\d*)"
+            },
+            _ => new CustomProtocolRule
+            {
+                Name = "二进制帧协议",
+                Kind = CustomProtocolKind.BinaryFrame,
+                CommandRules = [new BinaryCommandRule { CommandId = 0x01, Name = "命令 01", Fields = [new BinaryFieldRule { Key = "f0", Offset = 0 }] }]
+            }
+        };
+
+        Rules.Add(rule);
+        _expandedRuleId = rule.Id;
+        await OnRulesChanged.InvokeAsync();
+    }
+
+    private async Task AddLoraExampleAsync()
+    {
+        var rule = CustomProtocolRule.CreateLoraAtExample();
+        Rules.Add(rule);
+        _expandedRuleId = rule.Id;
+        _sampleInput = "+LORADATA:-83, -6, 62421E066457, AA5F16EF008301000042621E066457414EC46CE45FDF, 2363";
+        await OnRulesChanged.InvokeAsync();
+    }
+
+    private async Task AddBinaryExampleAsync()
+    {
+        var rule = CustomProtocolRule.CreateBinaryPackExample();
+        Rules.Add(rule);
+        _expandedRuleId = rule.Id;
+        await OnRulesChanged.InvokeAsync();
+    }
+
+    private async Task RemoveRuleAsync(string ruleId)
+    {
+        Rules.RemoveAll(r => string.Equals(r.Id, ruleId, StringComparison.Ordinal));
+        if (string.Equals(_expandedRuleId, ruleId, StringComparison.Ordinal))
+        {
+            _expandedRuleId = null;
+        }
+
+        await OnRulesChanged.InvokeAsync();
+    }
+
+    private Task ToggleRuleEnabledAsync(CustomProtocolRule rule, ChangeEventArgs e) =>
+        MutateAsync(() => rule.Enabled = e.Value is bool b && b);
+
+    private Task AddTextColumnAsync(CustomProtocolRule rule) =>
+        MutateAsync(() => rule.TextColumns.Add(new CustomTextColumnRule { Index = rule.TextColumns.Count, Key = $"col{rule.TextColumns.Count}" }));
+
+    private Task RemoveTextColumnAsync(CustomProtocolRule rule, int idx) =>
+        MutateAsync(() =>
+        {
+            if (idx >= 0 && idx < rule.TextColumns.Count)
+            {
+                rule.TextColumns.RemoveAt(idx);
+            }
+        });
+
+    private Task AddCommandRuleAsync(CustomProtocolRule rule) =>
+        MutateAsync(() => rule.CommandRules.Add(new BinaryCommandRule { CommandId = rule.CommandRules.Count + 1, Name = $"CMD {rule.CommandRules.Count + 1}" }));
+
+    private Task RemoveCommandRuleAsync(CustomProtocolRule rule, BinaryCommandRule cmd) =>
+        MutateAsync(() => rule.CommandRules.Remove(cmd));
+
+    private Task AddBinaryFieldAsync(BinaryCommandRule cmd) =>
+        MutateAsync(() => cmd.Fields.Add(new BinaryFieldRule { Key = $"f{cmd.Fields.Count}", Offset = cmd.Fields.Count }));
+
+    private Task RemoveBinaryFieldAsync(BinaryCommandRule cmd, int idx) =>
+        MutateAsync(() =>
+        {
+            if (idx >= 0 && idx < cmd.Fields.Count)
+            {
+                cmd.Fields.RemoveAt(idx);
+            }
+        });
+
+    private Task MutateAsync(Action action)
+    {
+        action();
+        return OnRulesChanged.InvokeAsync();
+    }
+
+    private Task MutateIntAsync(ChangeEventArgs e, Action<int> setter)
+    {
+        if (int.TryParse(e.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var val))
+        {
+            setter(val);
+            return OnRulesChanged.InvokeAsync();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private Task MutateHexCmdAsync(BinaryCommandRule cmd, ChangeEventArgs e)
+    {
+        var text = (e.Value?.ToString() ?? string.Empty).Trim();
+        if (int.TryParse(text, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var val))
+        {
+            cmd.CommandId = val;
+            return OnRulesChanged.InvokeAsync();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private void UseTerminalSample(CustomProtocolRule rule, string sampleText)
+    {
+        _sampleInput = sampleText;
+        RunSampleTest(rule);
+    }
+
+    private IReadOnlyList<string> GetRecentTerminalSamples(CustomProtocolKind kind)
+    {
+        var entries = SessionHub.GetEntriesSnapshot();
+        var mode = kind == CustomProtocolKind.BinaryFrame
+            ? TerminalDisplayMode.Hex
+            : TerminalDisplayMode.Utf8;
+        var list = new List<string>(6);
+
+        for (var i = entries.Count - 1; i >= 0 && list.Count < 6; i--)
+        {
+            if (entries[i].Direction != "RX" || entries[i].Payload.Length == 0)
+            {
+                continue;
+            }
+
+            var text = TerminalSessionHub.FormatEntryText(entries[i], mode).Trim();
+            if (!string.IsNullOrEmpty(text))
+            {
+                list.Add(text);
+            }
+        }
+
+        return list;
+    }
+
+    private void RunSampleTest(CustomProtocolRule rule)
+    {
+        _sampleTested = true;
+        _sampleResult = null;
+        if (rule.Kind == CustomProtocolKind.BinaryFrame)
+        {
+            CustomBinaryProtocolEngine.TryParseSampleHex(rule, _sampleInput, out _sampleResult);
+        }
+        else
+        {
+            CustomTextProtocolParser.TryParseSampleText(rule, _sampleInput, out _sampleResult);
+        }
+    }
+
+    private static string GetKindLabel(CustomProtocolKind kind) => kind switch
+    {
+        CustomProtocolKind.TextDelimited => "文本分隔",
+        CustomProtocolKind.RegexExtract => "正则提取",
+        CustomProtocolKind.BinaryFrame => "二进制帧",
+        _ => "自定义"
+    };
+}

@@ -2855,6 +2855,14 @@ input[type="number"] {
     border-left: 1px solid var(--ls-border);
 }
 
+.ls-channel-non-numeric {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ls-warn);
+    padding-left: 6px;
+    border-left: 1px solid var(--ls-border);
+}
+
 .ls-quick-add-row {
     margin-top: 12px;
     display: flex;
@@ -3634,6 +3642,16 @@ input[type="number"] {
     padding: 10px 0 6px;
 }
 
+.ls-kpi-text-val {
+    font-size: 14.5px;
+    font-weight: 700;
+    color: var(--ls-text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 4px 0 2px;
+}
+
 .ls-field-table-widget {
     min-height: 260px;
     max-height: 420px;
@@ -3721,4 +3739,391 @@ input[type="number"] {
 
 .ls-wave-param-select .ls-select-menu {
     width: 96px;
+}
+
+/* ==================== V0.8 自定义日志表与协议规则抽屉 ==================== */
+
+.ls-log-table-widget {
+    min-height: 300px;
+    max-height: 520px;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ls-log-table-widget.is-configuring {
+    border-color: var(--ls-accent);
+    box-shadow: 0 0 0 3px var(--ls-accent-ring);
+}
+
+.ls-log-config-drawer {
+    width: min(500px, 94vw);
+}
+
+.ls-fixed-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 70;
+    animation: ls-backdrop-fade-in 0.18s ease forwards;
+}
+
+.ls-fixed-backdrop .ls-drawer {
+    animation: ls-drawer-slide-in 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes ls-backdrop-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes ls-drawer-slide-in {
+    from { transform: translateX(100%); }
+    to { transform: translateX(0); }
+}
+
+.ls-log-drawer-body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.ls-log-table-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    flex-shrink: 0;
+}
+
+.ls-log-table-title-group {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.ls-log-table-tools {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.ls-log-level-pills {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.ls-log-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    border: 1px solid transparent;
+    cursor: pointer;
+}
+
+.ls-log-badge.is-selected {
+    box-shadow: 0 0 0 2px var(--ls-accent-ring);
+}
+
+.ls-log-color-sky { background: rgba(59, 130, 246, 0.14); color: #2563EB; border-color: rgba(59, 130, 246, 0.3); }
+.ls-log-color-emerald { background: rgba(16, 185, 129, 0.14); color: #059669; border-color: rgba(16, 185, 129, 0.3); }
+.ls-log-color-amber { background: rgba(245, 158, 11, 0.16); color: #D97706; border-color: rgba(245, 158, 11, 0.35); }
+.ls-log-color-danger { background: rgba(239, 68, 68, 0.14); color: #DC2626; border-color: rgba(239, 68, 68, 0.35); }
+.ls-log-color-violet { background: rgba(139, 92, 246, 0.14); color: #7C3AED; border-color: rgba(139, 92, 246, 0.3); }
+.ls-log-color-muted { background: var(--ls-bg-elevated); color: var(--ls-text-secondary); border-color: var(--ls-border); }
+
+.ls-log-row-danger { background: rgba(239, 68, 68, 0.05); }
+.ls-log-row-amber { background: rgba(245, 158, 11, 0.05); }
+
+.ls-log-config-panel {
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--ls-bg-canvas);
+    border: 1px solid var(--ls-border);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex-shrink: 0;
+}
+
+.ls-log-config-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.ls-log-filter-input {
+    flex: 1;
+    max-width: 280px;
+    height: 28px;
+    font-size: 12px;
+}
+
+.ls-log-config-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.ls-log-config-subhead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ls-text-secondary);
+}
+
+.ls-log-col-editors {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.ls-log-col-editor-row,
+.ls-proto-col-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.ls-sm-input {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    font-size: 12px;
+}
+
+.ls-xs-input {
+    width: 62px;
+    height: 28px;
+    font-size: 12px;
+}
+
+.ls-op-select {
+    min-width: 68px;
+    height: 28px;
+}
+
+.ls-op-select .ls-select-menu {
+    width: 82px;
+}
+
+.ls-color-select,
+.ls-type-select {
+    min-width: 92px;
+    height: 28px;
+}
+
+.ls-log-table-stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.ls-log-table-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    border-radius: 8px;
+    border: 1px solid var(--ls-border);
+    background: var(--ls-bg-canvas);
+}
+
+.ls-drawer-rx-preview {
+    padding: 7px 9px;
+    border-radius: 8px;
+    background: var(--ls-bg-surface);
+    border: 1px solid var(--ls-border);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.ls-drawer-rx-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--ls-text-muted);
+}
+
+.ls-drawer-rx-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    max-height: 118px;
+    overflow-y: auto;
+}
+
+.ls-drawer-rx-item {
+    width: 100%;
+    text-align: left;
+    padding: 4px 7px;
+    border: none;
+    border-radius: 6px;
+    background: var(--ls-bg-canvas);
+    color: var(--ls-text-primary);
+    font-family: inherit;
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.ls-drawer-rx-item:hover {
+    background: var(--ls-accent-soft);
+    color: var(--ls-accent);
+}
+
+.ls-custom-log-table td {
+    vertical-align: middle;
+}
+
+/* 协议规则抽屉 */
+.ls-proto-drawer {
+    width: min(540px, 95vw);
+}
+
+.ls-proto-drawer-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 10px 18px;
+    border-bottom: 1px solid var(--ls-border);
+    background: var(--ls-bg-statusbar);
+    flex-shrink: 0;
+}
+
+.ls-proto-drawer-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.ls-proto-rule-card {
+    border-radius: 10px;
+    border: 1px solid var(--ls-border);
+    background: var(--ls-bg-canvas);
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.ls-proto-rule-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.ls-proto-name-input {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    font-size: 12.5px;
+    font-weight: 600;
+}
+
+.ls-proto-rule-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--ls-border);
+}
+
+.ls-proto-form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.ls-proto-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 11.5px;
+    color: var(--ls-text-secondary);
+}
+
+.ls-proto-field .ls-input {
+    height: 28px;
+    font-size: 12px;
+}
+
+.ls-triple-inputs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.ls-triple-inputs .ls-input {
+    flex: 1;
+    min-width: 0;
+}
+
+.ls-cmd-subcard {
+    padding: 8px;
+    border-radius: 8px;
+    background: var(--ls-bg-surface);
+    border: 1px solid var(--ls-border);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.ls-sample-tester {
+    margin-top: 4px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--ls-border-strong);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.ls-sample-tester-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.ls-sample-tester-row .ls-input {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    font-size: 11.5px;
+}
+
+.ls-sample-result {
+    padding: 7px 9px;
+    border-radius: 8px;
+    font-size: 11.5px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.ls-sample-result.is-ok {
+    background: var(--ls-rx-soft);
+    color: var(--ls-text-primary);
+}
+
+.ls-sample-result.is-bad {
+    background: var(--ls-danger-soft);
+    color: var(--ls-danger-text);
+}
+
+.ls-sample-chip {
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: var(--ls-bg-surface);
+    border: 1px solid var(--ls-border);
 }
