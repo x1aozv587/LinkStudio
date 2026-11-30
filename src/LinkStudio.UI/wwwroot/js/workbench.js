@@ -791,3 +791,107 @@ export function attachWorkspaceSelectionGuard(root, scrollContainer, workspaceId
         }
     };
 }
+
+export function captureWorkspaceScrollTop(element) {
+    const body = element?.closest(".ls-custom-ws-body");
+    return body ? body.scrollTop : 0;
+}
+
+export function restoreWorkspaceScrollTop(element, scrollTop) {
+    const body = element?.closest(".ls-custom-ws-body");
+    if (!body || typeof scrollTop !== "number") {
+        return;
+    }
+
+    body.scrollTop = scrollTop;
+    requestAnimationFrame(() => {
+        body.scrollTop = scrollTop;
+    });
+}
+
+// 自定义日志表表头右侧边缘拖拽调整列宽，松手后回调 Blazor 持久化保存。
+export function attachTableColumnResize(container, dotNetRef) {
+    if (!container || !dotNetRef) {
+        return null;
+    }
+
+    let activeResizer = null;
+    let activeTh = null;
+    let colIndex = -1;
+    let startX = 0;
+    let startWidth = 0;
+    let lastWidth = 0;
+
+    const onPointerDown = (e) => {
+        const resizer = e.target instanceof Element ? e.target.closest(".ls-col-resizer") : null;
+        if (!resizer || !container.contains(resizer)) {
+            return;
+        }
+
+        const th = resizer.closest("th");
+        if (!th) {
+            return;
+        }
+
+        activeResizer = resizer;
+        activeTh = th;
+        colIndex = Number(resizer.dataset.colIndex ?? -1);
+        startX = e.clientX;
+        startWidth = Math.round(th.getBoundingClientRect().width);
+        lastWidth = startWidth;
+
+        resizer.setPointerCapture(e.pointerId);
+        resizer.classList.add("is-resizing");
+        document.body.style.cursor = "col-resize";
+        document.body.style.userSelect = "none";
+        e.preventDefault();
+        e.stopPropagation();
+    };
+
+    const onPointerMove = (e) => {
+        if (!activeTh) {
+            return;
+        }
+
+        const nextWidth = Math.max(48, Math.min(600, Math.round(startWidth + (e.clientX - startX))));
+        lastWidth = nextWidth;
+        activeTh.style.width = `${nextWidth}px`;
+        activeTh.style.minWidth = `${nextWidth}px`;
+    };
+
+    const finishResize = (e) => {
+        if (!activeResizer) {
+            return;
+        }
+
+        const targetIndex = colIndex;
+        const targetWidth = lastWidth;
+        if (activeResizer.hasPointerCapture(e.pointerId)) {
+            activeResizer.releasePointerCapture(e.pointerId);
+        }
+        activeResizer.classList.remove("is-resizing");
+        activeResizer = null;
+        activeTh = null;
+        colIndex = -1;
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+
+        if (targetIndex >= 0 && targetWidth >= 48) {
+            dotNetRef.invokeMethodAsync("OnColumnResized", targetIndex, targetWidth);
+        }
+    };
+
+    container.addEventListener("pointerdown", onPointerDown);
+    container.addEventListener("pointermove", onPointerMove);
+    container.addEventListener("pointerup", finishResize);
+    container.addEventListener("pointercancel", finishResize);
+
+    return {
+        dispose() {
+            container.removeEventListener("pointerdown", onPointerDown);
+            container.removeEventListener("pointermove", onPointerMove);
+            container.removeEventListener("pointerup", finishResize);
+            container.removeEventListener("pointercancel", finishResize);
+        }
+    };
+}

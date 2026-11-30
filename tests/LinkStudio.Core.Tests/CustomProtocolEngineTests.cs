@@ -193,5 +193,63 @@ namespace LinkStudio.Core.Tests
             Assert.Contains(frame.Fields, f => f.Key == "lora.rssi" && f.Kind == ParsedFieldKind.Number);
             Assert.Contains(frame.Fields, f => f.Key == "lora.mac" && f.TextValue == "62421E066457");
         }
+
+        [Fact]
+        public void CustomTextParser_ShouldComputeHexChecksumColumnAndCompareTarget()
+        {
+            byte[] sampleBytes = [0xAA, 0x5F, 0x16, 0xEF];
+            var expectedCrc = BinaryChecksum.ComputeCrc16Modbus(sampleBytes);
+
+            var rule = new CustomProtocolRule
+            {
+                Name = "LoRaCRC",
+                Kind = CustomProtocolKind.TextDelimited,
+                LinePrefix = "+LORADATA:",
+                Delimiter = ",",
+                TextColumns =
+                [
+                    new CustomTextColumnRule
+                    {
+                        Index = 0,
+                        Key = "lora.payload",
+                        Type = TextColumnType.Hex,
+                        Checksum = new HexChecksumConfig
+                        {
+                            Algorithm = BinaryChecksumKind.Crc16Modbus,
+                            StartOffset = 0,
+                            OutputKey = "lora.crc",
+                            CompareTarget = "lora.seq"
+                        }
+                    },
+                    new CustomTextColumnRule { Index = 1, Key = "lora.seq", Type = TextColumnType.Number }
+                ]
+            };
+
+            var okLine = $"+LORADATA:AA5F16EF, {expectedCrc}";
+            Assert.True(CustomTextProtocolParser.TryParseSampleText(rule, okLine, out var okFrame));
+            Assert.NotNull(okFrame);
+            Assert.Contains(okFrame!.Fields, f => f.Key == "lora.crc" && f.DisplayValue == $"0x{expectedCrc:X4}");
+            Assert.Contains(okFrame.Fields, f => f.Key == "lora.crc_ok" && f.TextValue == "OK");
+
+            var badLine = "+LORADATA:AA5F16EF, 1234";
+            Assert.True(CustomTextProtocolParser.TryParseSampleText(rule, badLine, out var badFrame));
+            Assert.NotNull(badFrame);
+            Assert.Contains(badFrame!.Fields, f => f.Key == "lora.crc_ok" && f.TextValue == "ERR");
+        }
+
+        [Fact]
+        public void BinaryChecksum_ExtendedAlgorithms_ShouldMatchStandardVectors()
+        {
+            // 标准 ASCII 测试向量 "123456789" 的各类 CRC 权威校验值。
+            byte[] vector = "123456789"u8.ToArray();
+
+            Assert.Equal(0xF4, BinaryChecksum.ComputeCrc8(vector));
+            Assert.Equal(0xA1, BinaryChecksum.ComputeCrc8Maxim(vector));
+            Assert.Equal(0x4B37, BinaryChecksum.ComputeCrc16Modbus(vector));
+            Assert.Equal(0x29B1, BinaryChecksum.ComputeCrc16Ccitt(vector));
+            Assert.Equal(0x31C3, BinaryChecksum.ComputeCrc16Xmodem(vector));
+            Assert.Equal(0x2189, BinaryChecksum.ComputeCrc16Kermit(vector));
+            Assert.Equal((ushort)477, BinaryChecksum.ComputeSum16(vector));
+        }
     }
 }

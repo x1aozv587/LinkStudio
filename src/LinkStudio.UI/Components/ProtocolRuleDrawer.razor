@@ -1,4 +1,5 @@
 @using System.Globalization
+@using LinkStudio.Core.Helper
 @using LinkStudio.Core.Protocols
 @using LinkStudio.Core.Protocols.Custom
 
@@ -33,6 +34,13 @@
             </button>
             <button type="button"
                     role="tab"
+                    aria-selected="@(_activeTab == "crc")"
+                    class="ls-proto-tab @(_activeTab == "crc" ? "is-active" : string.Empty)"
+                    @onclick='() => _activeTab = "crc"'>
+                HEX 验算
+            </button>
+            <button type="button"
+                    role="tab"
                     aria-selected="@(_activeTab == "guide")"
                     class="ls-proto-tab @(_activeTab == "guide" ? "is-active" : string.Empty)"
                     @onclick='() => _activeTab = "guide"'>
@@ -40,7 +48,101 @@
             </button>
         </div>
 
-        @if (_activeTab == "guide")
+        @if (_activeTab == "crc")
+        {
+            var crcBytes = TryParseCrcHex(_crcHexInput);
+            var sliceStart = Math.Clamp(_crcRangeStart, 0, Math.Max(0, crcBytes.Length - 1));
+            var sliceEnd = _crcRangeEnd.HasValue
+                ? Math.Clamp(_crcRangeEnd.Value, sliceStart, Math.Max(0, crcBytes.Length - 1))
+                : Math.Max(0, crcBytes.Length - 1);
+            var sliceSpan = crcBytes.Length > 0 && sliceStart <= sliceEnd
+                ? crcBytes.AsSpan(sliceStart, sliceEnd - sliceStart + 1)
+                : ReadOnlySpan<byte>.Empty;
+
+            <div class="ls-drawer-body ls-proto-guide-body">
+                <section class="ls-guide-card">
+                    <h4>HEX 字节校验验算</h4>
+                    <textarea class="ls-input ls-crc-textarea ls-mono"
+                              rows="3"
+                              placeholder="粘贴任意 HEX 串（带或不带空格均可），如：AA5F16EF008302000042621E066457414EC46CE45FDF"
+                              value="@_crcHexInput"
+                              @oninput="OnCrcHexInput"></textarea>
+
+                    <div class="ls-crc-controls">
+                        <label class="ls-proto-field">
+                            <span>起始字节（0 起）</span>
+                            <input class="ls-input ls-mono"
+                                   type="number"
+                                   min="0"
+                                   value="@_crcRangeStart"
+                                   @oninput="OnCrcStartInput" />
+                        </label>
+                        <label class="ls-proto-field">
+                            <span>结束字节（留空到末尾）</span>
+                            <input class="ls-input ls-mono"
+                                   type="number"
+                                   min="0"
+                                   placeholder="@(crcBytes.Length > 0 ? (crcBytes.Length - 1).ToString() : "末尾")"
+                                   value="@(_crcRangeEnd?.ToString() ?? string.Empty)"
+                                   @oninput="OnCrcEndInput" />
+                        </label>
+                        <label class="ls-proto-field">
+                            <span>期望值对比（可选）</span>
+                            <input class="ls-input ls-mono"
+                                   type="text"
+                                   placeholder="如 2364 或 5FDF"
+                                   value="@_crcExpectInput"
+                                   @oninput="e => _crcExpectInput = e.Value?.ToString() ?? string.Empty" />
+                        </label>
+                    </div>
+
+                    @if (crcBytes.Length > 0)
+                    {
+                        <div class="ls-hex-byte-strip ls-mono" aria-label="字节下标索引">
+                            @for (var bIdx = 0; bIdx < crcBytes.Length; bIdx++)
+                            {
+                                var bytePos = bIdx;
+                                var inRange = bytePos >= sliceStart && bytePos <= sliceEnd;
+                                <span class="ls-hex-byte-cell @(inRange ? "is-in-range" : string.Empty)">
+                                    <span class="ls-hex-byte-idx">@bytePos</span>@crcBytes[bytePos].ToString("X2")
+                                </span>
+                            }
+                        </div>
+
+                        <div class="ls-crc-summary ls-mono">
+                            共 @crcBytes.Length 字节 · 当前验算区间：[@sliceStart .. @sliceEnd]（共 @sliceSpan.Length 字节）
+                        </div>
+
+                        var sum8 = BinaryChecksum.ComputeSum8(sliceSpan);
+                        var xor8 = BinaryChecksum.ComputeXor8(sliceSpan);
+                        var crc8 = BinaryChecksum.ComputeCrc8(sliceSpan);
+                        var crc8Maxim = BinaryChecksum.ComputeCrc8Maxim(sliceSpan);
+                        var sum16 = BinaryChecksum.ComputeSum16(sliceSpan);
+                        var crcModbus = BinaryChecksum.ComputeCrc16Modbus(sliceSpan);
+                        var crcCcitt = BinaryChecksum.ComputeCrc16Ccitt(sliceSpan);
+                        var crcXmodem = BinaryChecksum.ComputeCrc16Xmodem(sliceSpan);
+                        var crcKermit = BinaryChecksum.ComputeCrc16Kermit(sliceSpan);
+
+                        <div class="ls-crc-result-grid ls-mono">
+                            @RenderCrcCard("Sum8（8位累加和）", $"0x{sum8:X2}", sum8.ToString(CultureInfo.InvariantCulture), MatchesExpected(sum8, 1))
+                            @RenderCrcCard("Xor8（8位异或）", $"0x{xor8:X2}", xor8.ToString(CultureInfo.InvariantCulture), MatchesExpected(xor8, 1))
+                            @RenderCrcCard("CRC-8（0x07）", $"0x{crc8:X2}", crc8.ToString(CultureInfo.InvariantCulture), MatchesExpected(crc8, 1))
+                            @RenderCrcCard("CRC-8/MAXIM", $"0x{crc8Maxim:X2}", crc8Maxim.ToString(CultureInfo.InvariantCulture), MatchesExpected(crc8Maxim, 1))
+                            @RenderCrcCard("Sum16（16位累加和）", $"0x{sum16:X4}", sum16.ToString(CultureInfo.InvariantCulture), MatchesExpected(sum16, 2))
+                            @RenderCrcCard("CRC16-Modbus", $"0x{crcModbus:X4}（低高 {crcModbus & 0xFF:X2} {(crcModbus >> 8) & 0xFF:X2}）", crcModbus.ToString(CultureInfo.InvariantCulture), MatchesExpected(crcModbus, 2))
+                            @RenderCrcCard("CRC16-CCITT", $"0x{crcCcitt:X4}（高低 {(crcCcitt >> 8) & 0xFF:X2} {crcCcitt & 0xFF:X2}）", crcCcitt.ToString(CultureInfo.InvariantCulture), MatchesExpected(crcCcitt, 2))
+                            @RenderCrcCard("CRC16-XMODEM", $"0x{crcXmodem:X4}（高低 {(crcXmodem >> 8) & 0xFF:X2} {crcXmodem & 0xFF:X2}）", crcXmodem.ToString(CultureInfo.InvariantCulture), MatchesExpected(crcXmodem, 2))
+                            @RenderCrcCard("CRC16-KERMIT", $"0x{crcKermit:X4}（低高 {crcKermit & 0xFF:X2} {(crcKermit >> 8) & 0xFF:X2}）", crcKermit.ToString(CultureInfo.InvariantCulture), MatchesExpected(crcKermit, 2))
+                        </div>
+                    }
+                    else if (!string.IsNullOrWhiteSpace(_crcHexInput))
+                    {
+                        <div class="ls-sample-result is-bad ls-mono">HEX 格式无效，请确认只包含偶数位 0-9 / A-F 字符。</div>
+                    }
+                </section>
+            </div>
+        }
+        else if (_activeTab == "guide")
         {
             <div class="ls-drawer-body ls-proto-guide-body">
                 <section class="ls-guide-card">
@@ -168,7 +270,7 @@
                             <div class="ls-proto-rule-body">
                                 @if (rule.Kind == CustomProtocolKind.TextDelimited)
                                 {
-                                    var activeSample = GetEffectiveTextSample();
+                                    var activeSample = GetEffectiveTextSample(rule);
                                     var slicePreview = CustomTextProtocolParser.PreviewTextDelimited(rule, activeSample);
 
                                     <div class="ls-proto-form-grid">
@@ -256,6 +358,178 @@
                                                     {
                                                         <span class="ls-slice-rest" title="@step.RemainderAfter">剩余：@step.RemainderAfter</span>
                                                     }
+                                                </div>
+                                            }
+
+                                            @if (col.Type == TextColumnType.Hex)
+                                            {
+                                                var subBytes = step is not null && DataHelper.TryParseHex(step.Extracted, out var parsedHex, out _)
+                                                    ? parsedHex
+                                                    : [];
+                                                <div class="ls-hex-subpanel">
+                                                    <div class="ls-log-config-subhead">
+                                                        <span>HEX 二次字节解析（按字节偏移拆包）</span>
+                                                        <div class="ls-hex-subpanel-actions">
+                                                            @if (subBytes.Length > 0)
+                                                            {
+                                                                <button type="button"
+                                                                        class="ls-link-btn"
+                                                                        @onclick="() => OpenCrcToolWithHex(step!.Extracted)">
+                                                                    去验算校验
+                                                                </button>
+                                                            }
+                                                            <button type="button"
+                                                                    class="ls-link-btn"
+                                                                    @onclick="() => AddHexSubFieldAsync(col)">
+                                                                + 添加子字段
+                                                            </button>
+                                                        </div>
+                                                    </div>
+
+                                                    @if (subBytes.Length > 0)
+                                                    {
+                                                        <div class="ls-hex-byte-strip ls-mono">
+                                                            @for (var bIdx = 0; bIdx < subBytes.Length; bIdx++)
+                                                            {
+                                                                <span class="ls-hex-byte-cell">
+                                                                    <span class="ls-hex-byte-idx">@bIdx</span>@subBytes[bIdx].ToString("X2")
+                                                                </span>
+                                                            }
+                                                        </div>
+                                                    }
+
+                                                    @for (var sIdx = 0; sIdx < col.SubBinaryFields.Count; sIdx++)
+                                                    {
+                                                        var sub = col.SubBinaryFields[sIdx];
+                                                        var subIdxCopy = sIdx;
+                                                        var subPreview = subBytes.Length > 0 ? PreviewSubBinaryField(subBytes, sub) : null;
+                                                        <div class="ls-hex-subfield-item">
+                                                            <div class="ls-proto-col-row">
+                                                                <input class="ls-input ls-sm-input ls-mono"
+                                                                       type="text"
+                                                                       placeholder="子字段名"
+                                                                       value="@sub.Key"
+                                                                       @oninput="e => MutateAsync(() => sub.Key = e.Value?.ToString() ?? string.Empty)" />
+                                                                <input class="ls-input ls-xs-input ls-mono"
+                                                                       type="number"
+                                                                       min="0"
+                                                                       placeholder="偏移"
+                                                                       title="字节偏移（从 0 开始）"
+                                                                       value="@sub.Offset"
+                                                                       @oninput="e => MutateIntAsync(e, v => sub.Offset = Math.Max(0, v))" />
+                                                                <LinkSelect TValue="BinaryFieldType"
+                                                                            Options="_binFieldTypeOptions"
+                                                                            Value="sub.DataType"
+                                                                            ValueChanged="v => MutateAsync(() => sub.DataType = v)"
+                                                                            CssClass="ls-type-select"
+                                                                            IsMono="true"
+                                                                            AriaLabel="子字段类型" />
+                                                                @if (sub.DataType is BinaryFieldType.HexBytes or BinaryFieldType.Utf8String)
+                                                                {
+                                                                    <input class="ls-input ls-xs-input ls-mono"
+                                                                           type="number"
+                                                                           min="1"
+                                                                           placeholder="字节数"
+                                                                           title="读取字节长度"
+                                                                           value="@(sub.Length > 0 ? sub.Length : 1)"
+                                                                           @oninput="e => MutateIntAsync(e, v => sub.Length = Math.Max(1, v))" />
+                                                                }
+                                                                else if (sub.DataType is BinaryFieldType.UInt16 or BinaryFieldType.Int16 or BinaryFieldType.UInt32 or BinaryFieldType.Int32 or BinaryFieldType.Float32)
+                                                                {
+                                                                    <button type="button"
+                                                                            class="ls-btn-subtle ls-endian-btn ls-mono"
+                                                                            title="切换小端(LE) / 大端(BE)"
+                                                                            @onclick="() => MutateAsync(() => sub.IsBigEndian = !sub.IsBigEndian)">
+                                                                        @(sub.IsBigEndian ? "BE" : "LE")
+                                                                    </button>
+                                                                }
+                                                                <button type="button"
+                                                                        class="ls-icon-btn ls-icon-btn-sm ls-btn-danger-icon"
+                                                                        @onclick="() => RemoveHexSubFieldAsync(col, subIdxCopy)">
+                                                                    ×
+                                                                </button>
+                                                            </div>
+                                                            @if (subPreview is not null)
+                                                            {
+                                                                <div class="ls-hex-sub-preview ls-mono">
+                                                                    → <strong>@subPreview</strong>
+                                                                </div>
+                                                            }
+                                                        </div>
+                                                    }
+
+                                                    @{
+                                                        var hasActiveCrc = col.Checksum is { Algorithm: not BinaryChecksumKind.None };
+                                                        string? crcPreviewHex = null;
+                                                        ushort crcPreviewVal = 0;
+                                                        var hasCrcPreview = hasActiveCrc
+                                                            && subBytes.Length > 0
+                                                            && CustomTextProtocolParser.TryComputeHexChecksum(subBytes, col.Checksum!, out crcPreviewVal, out crcPreviewHex);
+                                                    }
+                                                    <details class="ls-hex-crc-details">
+                                                        <summary class="ls-hex-crc-summary">
+                                                            <span>高级配置：CRC 校验列</span>
+                                                            @if (hasActiveCrc)
+                                                            {
+                                                                <span class="ls-rule-state-pill is-on ls-mono">
+                                                                    @(string.IsNullOrWhiteSpace(col.Checksum!.OutputKey) ? $"{col.Key}.crc" : col.Checksum.OutputKey)@(hasCrcPreview ? $" → {crcPreviewHex}" : string.Empty)
+                                                                </span>
+                                                            }
+                                                        </summary>
+                                                        <div class="ls-hex-crc-body">
+                                                            <div class="ls-proto-form-grid">
+                                                                <label class="ls-proto-field">
+                                                                    <span>校验算法</span>
+                                                                    <LinkSelect TValue="BinaryChecksumKind"
+                                                                                Options="_checksumOptions"
+                                                                                Value="@(col.Checksum?.Algorithm ?? BinaryChecksumKind.None)"
+                                                                                ValueChanged="v => UpdateHexChecksumAsync(col, ck => ck.Algorithm = v)"
+                                                                                IsMono="true"
+                                                                                AriaLabel="HEX 列校验算法" />
+                                                                </label>
+                                                                <label class="ls-proto-field">
+                                                                    <span>输出字段名</span>
+                                                                    <input class="ls-input ls-mono"
+                                                                           type="text"
+                                                                           placeholder="@($"{(string.IsNullOrWhiteSpace(col.Key) ? "hex" : col.Key)}.crc")"
+                                                                           value="@(col.Checksum?.OutputKey ?? string.Empty)"
+                                                                           @oninput="e => UpdateHexChecksumAsync(col, ck => ck.OutputKey = e.Value?.ToString() ?? string.Empty)" />
+                                                                </label>
+                                                                <label class="ls-proto-field">
+                                                                    <span>起始偏移</span>
+                                                                    <input class="ls-input ls-mono"
+                                                                           type="number"
+                                                                           min="0"
+                                                                           placeholder="0"
+                                                                           value="@(col.Checksum?.StartOffset ?? 0)"
+                                                                           @oninput="e => UpdateHexChecksumIntAsync(col, e, (ck, v) => ck.StartOffset = Math.Max(0, v))" />
+                                                                </label>
+                                                                <label class="ls-proto-field">
+                                                                    <span>结束偏移</span>
+                                                                    <input class="ls-input ls-mono"
+                                                                           type="number"
+                                                                           placeholder="末尾，或 -2 排除尾2字节"
+                                                                           value="@(col.Checksum?.EndOffset?.ToString() ?? string.Empty)"
+                                                                           @oninput="e => UpdateHexChecksumNullableIntAsync(col, e, (ck, v) => ck.EndOffset = v)" />
+                                                                </label>
+                                                            </div>
+                                                            <label class="ls-proto-field">
+                                                                <span>比对目标（可选，自动产出 <code>_ok</code>）</span>
+                                                                <input class="ls-input ls-mono"
+                                                                       type="text"
+                                                                       placeholder="填同帧字段名如 lora.seq，或 $tail 比对末尾字节"
+                                                                       value="@(col.Checksum?.CompareTarget ?? string.Empty)"
+                                                                       @oninput="e => UpdateHexChecksumAsync(col, ck => ck.CompareTarget = e.Value?.ToString())" />
+                                                            </label>
+
+                                                            @if (hasCrcPreview)
+                                                            {
+                                                                <div class="ls-hex-sub-preview ls-mono">
+                                                                    → 实时计算：<strong>@crcPreviewHex</strong>（十进制 @crcPreviewVal）
+                                                                </div>
+                                                            }
+                                                        </div>
+                                                    </details>
                                                 </div>
                                             }
                                         </div>
@@ -454,8 +728,13 @@
         new(BinaryChecksumKind.None, "无校验"),
         new(BinaryChecksumKind.Sum8, "Sum8"),
         new(BinaryChecksumKind.Xor8, "Xor8"),
+        new(BinaryChecksumKind.Crc8, "CRC-8"),
+        new(BinaryChecksumKind.Crc8Maxim, "CRC-8/MAXIM"),
+        new(BinaryChecksumKind.Sum16, "Sum16"),
         new(BinaryChecksumKind.Crc16Modbus, "CRC16-Modbus"),
-        new(BinaryChecksumKind.Crc16Ccitt, "CRC16-CCITT")
+        new(BinaryChecksumKind.Crc16Ccitt, "CRC16-CCITT"),
+        new(BinaryChecksumKind.Crc16Xmodem, "CRC16-XMODEM"),
+        new(BinaryChecksumKind.Crc16Kermit, "CRC16-KERMIT")
     ];
 
     private static readonly IReadOnlyList<LinkSelect<BinaryFieldType>.SelectOption> _binFieldTypeOptions =
@@ -493,6 +772,10 @@
     private string _sampleInput = string.Empty;
     private ParsedFrame? _sampleResult;
     private bool _sampleTested;
+    private string _crcHexInput = string.Empty;
+    private int _crcRangeStart;
+    private int? _crcRangeEnd;
+    private string _crcExpectInput = string.Empty;
 
     private int EnabledRuleCount => Rules.Count(r => r.Enabled);
 
@@ -604,6 +887,208 @@
             }
         });
 
+    private Task AddHexSubFieldAsync(CustomTextColumnRule col) =>
+        MutateAsync(() =>
+        {
+            var nextOffset = col.SubBinaryFields.Count == 0
+                ? 0
+                : col.SubBinaryFields[^1].Offset + Math.Max(1, col.SubBinaryFields[^1].Length);
+            var prefix = string.IsNullOrWhiteSpace(col.Key) ? "hex" : col.Key.Split('.')[0];
+            col.SubBinaryFields.Add(new BinaryFieldRule
+            {
+                Key = $"{prefix}.b{nextOffset}",
+                Offset = nextOffset,
+                Length = 1,
+                DataType = BinaryFieldType.UInt8
+            });
+        });
+
+    private Task RemoveHexSubFieldAsync(CustomTextColumnRule col, int index) =>
+        MutateAsync(() =>
+        {
+            if (index >= 0 && index < col.SubBinaryFields.Count)
+            {
+                col.SubBinaryFields.RemoveAt(index);
+            }
+        });
+
+    private Task UpdateHexChecksumAsync(CustomTextColumnRule col, Action<HexChecksumConfig> mutate) =>
+        MutateAsync(() =>
+        {
+            col.Checksum ??= new HexChecksumConfig
+            {
+                OutputKey = $"{(string.IsNullOrWhiteSpace(col.Key) ? "hex" : col.Key)}.crc"
+            };
+            mutate(col.Checksum);
+            if (col.Checksum.Algorithm == BinaryChecksumKind.None)
+            {
+                col.Checksum = null;
+            }
+        });
+
+    private Task UpdateHexChecksumIntAsync(CustomTextColumnRule col, ChangeEventArgs e, Action<HexChecksumConfig, int> mutate)
+    {
+        if (!int.TryParse(e.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var val))
+        {
+            return Task.CompletedTask;
+        }
+
+        return MutateAsync(() =>
+        {
+            col.Checksum ??= new HexChecksumConfig
+            {
+                OutputKey = $"{(string.IsNullOrWhiteSpace(col.Key) ? "hex" : col.Key)}.crc"
+            };
+            mutate(col.Checksum, val);
+        });
+    }
+
+    private Task UpdateHexChecksumNullableIntAsync(CustomTextColumnRule col, ChangeEventArgs e, Action<HexChecksumConfig, int?> mutate)
+    {
+        var text = e.Value?.ToString();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return MutateAsync(() =>
+            {
+                if (col.Checksum is not null)
+                {
+                    mutate(col.Checksum, null);
+                }
+            });
+        }
+
+        if (!int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var val))
+        {
+            return Task.CompletedTask;
+        }
+
+        return MutateAsync(() =>
+        {
+            col.Checksum ??= new HexChecksumConfig
+            {
+                OutputKey = $"{(string.IsNullOrWhiteSpace(col.Key) ? "hex" : col.Key)}.crc"
+            };
+            mutate(col.Checksum, val);
+        });
+    }
+
+    private void OpenCrcToolWithHex(string hexText)
+    {
+        _crcHexInput = hexText.Trim();
+        _crcRangeStart = 0;
+        _crcRangeEnd = null;
+        _activeTab = "crc";
+    }
+
+    private void OnCrcHexInput(ChangeEventArgs e)
+    {
+        _crcHexInput = e.Value?.ToString() ?? string.Empty;
+        _crcRangeEnd = null;
+    }
+
+    private void OnCrcStartInput(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var val))
+        {
+            _crcRangeStart = Math.Max(0, val);
+        }
+    }
+
+    private void OnCrcEndInput(ChangeEventArgs e)
+    {
+        var text = e.Value?.ToString();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            _crcRangeEnd = null;
+            return;
+        }
+
+        if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var val))
+        {
+            _crcRangeEnd = Math.Max(0, val);
+        }
+    }
+
+    private static byte[] TryParseCrcHex(string input)
+    {
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            return [];
+        }
+
+        return DataHelper.TryParseHex(input, out var bytes, out _) ? bytes : [];
+    }
+
+    private bool MatchesExpected(ushort actual, int byteWidth)
+    {
+        var raw = _crcExpectInput.Trim();
+        if (string.IsNullOrEmpty(raw))
+        {
+            return false;
+        }
+
+        if (ushort.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var decVal) && decVal == actual)
+        {
+            return true;
+        }
+
+        var hexText = raw.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? raw[2..] : raw;
+        hexText = hexText.Replace(" ", string.Empty);
+        if (ushort.TryParse(hexText, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var hexVal))
+        {
+            if (hexVal == actual)
+            {
+                return true;
+            }
+
+            // 兼容 16 位 CRC 字节序高低互换输入（例如 5FDF vs DF5F）。
+            if (byteWidth == 2)
+            {
+                var swapped = (ushort)(((actual & 0xFF) << 8) | ((actual >> 8) & 0xFF));
+                if (hexVal == swapped)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static RenderFragment RenderCrcCard(string title, string hexDisplay, string decDisplay, bool isMatched) => __builder =>
+    {
+        <div class="ls-crc-card @(isMatched ? "is-matched" : string.Empty)">
+            <div class="ls-crc-card-head">
+                <span>@title</span>
+                @if (isMatched)
+                {
+                    <span class="ls-rule-state-pill is-on">匹配 ✓</span>
+                }
+            </div>
+            <div class="ls-crc-card-val">@hexDisplay</div>
+            <div class="ls-crc-card-dec">十进制：@decDisplay</div>
+        </div>
+    };
+
+    private static string? PreviewSubBinaryField(byte[] bytes, BinaryFieldRule field)
+    {
+        var list = new List<ParsedField>(1);
+        CustomBinaryProtocolEngine.ExtractFields(bytes, [field], list);
+        if (list.Count == 0)
+        {
+            return "越界或不足";
+        }
+
+        var f = list[0];
+        if (f.NumberValue.HasValue && field.DataType is BinaryFieldType.UInt8 or BinaryFieldType.UInt16 or BinaryFieldType.UInt32)
+        {
+            var intVal = (long)f.NumberValue.Value;
+            return $"{f.DisplayValue} (0x{intVal:X})";
+        }
+
+        return string.IsNullOrEmpty(f.Unit) ? f.DisplayValue : $"{f.DisplayValue} {f.Unit}";
+    }
+
     private Task AddCommandRuleAsync(CustomProtocolRule rule) =>
         MutateAsync(() => rule.CommandRules.Add(new BinaryCommandRule { CommandId = rule.CommandRules.Count + 1, Name = $"CMD {rule.CommandRules.Count + 1}" }));
 
@@ -651,7 +1136,7 @@
         return Task.CompletedTask;
     }
 
-    private string GetEffectiveTextSample()
+    private string GetEffectiveTextSample(CustomProtocolRule rule)
     {
         if (!string.IsNullOrWhiteSpace(_sampleInput))
         {
@@ -659,7 +1144,24 @@
         }
 
         var recent = GetRecentTerminalSamples(CustomProtocolKind.TextDelimited);
-        return recent.Count > 0 ? recent[0] : string.Empty;
+        if (recent.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        // 当终端混发 OK / 心跳等杂项行时，优先挑最近一条包含当前规则前缀的报文作为预览样例。
+        if (!string.IsNullOrWhiteSpace(rule.LinePrefix))
+        {
+            for (var i = 0; i < recent.Count; i++)
+            {
+                if (recent[i].Contains(rule.LinePrefix, StringComparison.Ordinal))
+                {
+                    return recent[i];
+                }
+            }
+        }
+
+        return recent[0];
     }
 
     private void UseTerminalSample(CustomProtocolRule rule, string sampleText)
