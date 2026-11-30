@@ -66,11 +66,14 @@
                 }
             </div>
 
+            @{
+                var enabledRuleCount = Workspace.ProtocolRules.Count(r => r.Enabled);
+            }
             <button type="button"
-                    class="ls-pill-toggle @(_isProtoDrawerOpen || Workspace.ProtocolRules.Count > 0 ? "is-active" : string.Empty)"
-                    title="配置本画板的文本/正则/二进制协议解析规则"
+                    class="ls-pill-toggle @(_isProtoDrawerOpen || enabledRuleCount > 0 ? "is-active" : string.Empty)"
+                    title="配置本画板的文本/正则/二进制协议解析规则（所有已开启规则并行生效）"
                     @onclick="() => _isProtoDrawerOpen = !_isProtoDrawerOpen">
-                协议规则@(Workspace.ProtocolRules.Count > 0 ? $" ({Workspace.ProtocolRules.Count})" : string.Empty)
+                协议规则@(Workspace.ProtocolRules.Count > 0 ? $" ({enabledRuleCount}/{Workspace.ProtocolRules.Count})" : string.Empty)
             </button>
 
             <button type="button"

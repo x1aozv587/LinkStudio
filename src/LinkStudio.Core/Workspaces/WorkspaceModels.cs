@@ -54,7 +54,8 @@ namespace LinkStudio.Core.Workspaces
         LessThan = 2,
         LessOrEqual = 3,
         GreaterThan = 4,
-        GreaterOrEqual = 5
+        GreaterOrEqual = 5,
+        Between = 6
     }
 
     public sealed class LogColorRule
