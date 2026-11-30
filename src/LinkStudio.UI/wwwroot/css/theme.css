@@ -3816,16 +3816,73 @@ input[type="number"] {
 .ls-log-badge {
     display: inline-flex;
     align-items: center;
-    padding: 1px 7px;
+    gap: 3px;
+    padding: 2px 8px;
     border-radius: 999px;
     font-size: 11px;
     font-weight: 600;
     border: 1px solid transparent;
     cursor: pointer;
+    transition: box-shadow 0.14s ease, transform 0.12s ease, border-color 0.14s ease;
+}
+
+.ls-log-badge:hover {
+    filter: brightness(0.96);
 }
 
 .ls-log-badge.is-selected {
+    border-color: currentColor;
     box-shadow: 0 0 0 2px var(--ls-accent-ring);
+}
+
+.ls-log-badge-check {
+    font-weight: 800;
+    font-size: 10.5px;
+}
+
+.ls-log-filter-active-badge {
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--ls-accent-soft);
+    color: var(--ls-accent);
+    border: 1px solid var(--ls-accent-ring);
+}
+
+.ls-log-clear-filter {
+    font-size: 11.5px;
+    padding: 1px 4px;
+}
+
+.ls-rule-order-btns {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+}
+
+.ls-rule-order-btn {
+    width: 22px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid var(--ls-border);
+    border-radius: 5px;
+    background: var(--ls-bg-surface);
+    color: var(--ls-text-secondary);
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.ls-rule-order-btn:hover:not(:disabled) {
+    border-color: var(--ls-accent);
+    color: var(--ls-accent);
+}
+
+.ls-rule-order-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
 }
 
 .ls-log-color-sky { background: rgba(59, 130, 246, 0.14); color: #2563EB; border-color: rgba(59, 130, 246, 0.3); }
@@ -4016,6 +4073,27 @@ input[type="number"] {
     display: flex;
     flex-direction: column;
     gap: 10px;
+    transition: opacity 0.15s ease;
+}
+
+.ls-proto-rule-card.is-disabled {
+    opacity: 0.58;
+}
+
+.ls-rule-state-pill {
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 600;
+    background: var(--ls-bg-elevated);
+    color: var(--ls-text-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.ls-rule-state-pill.is-on {
+    background: var(--ls-rx-soft);
+    color: var(--ls-rx);
 }
 
 .ls-proto-rule-head {

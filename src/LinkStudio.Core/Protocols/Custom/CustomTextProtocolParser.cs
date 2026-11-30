@@ -357,4 +357,71 @@ namespace LinkStudio.Core.Protocols.Custom
             return true;
         }
     }
+
+    /// <summary>
+    /// 组合文本解析器：对同一行报文同时执行内置解析器（NMEA / JSON）与用户自定义文本/正则规则，
+    /// 将所有命中的字段合并到同一帧 ParsedFrame 中，避免互相截胡，也保证日志表同一行能同时展示内置与自定义字段。
+    /// </summary>
+    public sealed class CompositeTextProtocolParser : IProtocolParser
+    {
+        private readonly IReadOnlyList<IProtocolParser> _parsers;
+
+        public CompositeTextProtocolParser(IReadOnlyList<IProtocolParser> parsers)
+        {
+            _parsers = parsers ?? throw new ArgumentNullException(nameof(parsers));
+        }
+
+        public string Name => "CompositeText";
+
+        public bool TryParse(RawFrame frame, out ParsedFrame? parsed)
+        {
+            parsed = null;
+            ParsedFrame? primary = null;
+            List<ParsedField>? mergedFields = null;
+            HashSet<string>? seenKeys = null;
+
+            for (var i = 0; i < _parsers.Count; i++)
+            {
+                if (!_parsers[i].TryParse(frame, out var candidate) || candidate is null)
+                {
+                    continue;
+                }
+
+                if (primary is null)
+                {
+                    primary = candidate;
+                    continue;
+                }
+
+                // 已有主帧且后续解析器也命中同一行时，把新字段并入主帧（保留主帧同名字段优先）。
+                if (primary.IsValid && candidate.IsValid)
+                {
+                    if (mergedFields is null)
+                    {
+                        mergedFields = [.. primary.Fields];
+                        seenKeys = new HashSet<string>(primary.Fields.Select(f => f.Key), StringComparer.Ordinal);
+                    }
+
+                    for (var f = 0; f < candidate.Fields.Count; f++)
+                    {
+                        var field = candidate.Fields[f];
+                        if (seenKeys!.Add(field.Key))
+                        {
+                            mergedFields.Add(field);
+                        }
+                    }
+                }
+            }
+
+            if (primary is null)
+            {
+                return false;
+            }
+
+            parsed = mergedFields is null
+                ? primary
+                : primary with { Fields = mergedFields };
+            return true;
+        }
+    }
 }

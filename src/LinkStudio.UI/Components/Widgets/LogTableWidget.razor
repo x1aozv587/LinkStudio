@@ -7,21 +7,39 @@
     <header class="ls-log-table-head">
         <div class="ls-log-table-title-group">
             <span class="ls-widget-title-sm">@(string.IsNullOrWhiteSpace(Config.Title) ? "自定义日志表" : Config.Title)</span>
-            <span class="ls-badge-muted ls-mono">@_renderedRows.Count 条</span>
+            @if (HasActiveFilter)
+            {
+                <span class="ls-log-filter-active-badge ls-mono">筛选 @_renderedRows.Count / @_unfilteredRowCount 条</span>
+            }
+            else
+            {
+                <span class="ls-badge-muted ls-mono">@_renderedRows.Count 条</span>
+            }
 
             @if (Config.LogColorRules.Count > 0)
             {
-                <div class="ls-log-level-pills ls-mono" role="group" aria-label="快捷条件筛选">
+                <div class="ls-log-level-pills ls-mono" role="group" aria-label="快捷条件筛选（支持多选交集）">
                     @for (var i = 0; i < Config.LogColorRules.Count; i++)
                     {
                         var rule = Config.LogColorRules[i];
                         var ruleIdx = i;
-                        var isActive = _activeQuickRuleIndex == ruleIdx;
+                        var isActive = _activeQuickRuleIndices.Contains(ruleIdx);
                         <button type="button"
                                 class="ls-log-badge ls-log-color-@rule.ColorKey @(isActive ? "is-selected" : string.Empty)"
-                                title="点击仅看满足该条件的行，再点取消"
+                                title="点击筛选满足该条件的行（可多选组合），再点取消"
                                 @onclick="() => ToggleQuickFilter(ruleIdx)">
+                            @if (isActive)
+                            {
+                                <span class="ls-log-badge-check" aria-hidden="true">✓</span>
+                            }
                             @FormatRuleBadge(rule)
+                        </button>
+                    }
+
+                    @if (HasActiveFilter)
+                    {
+                        <button type="button" class="ls-link-btn ls-log-clear-filter" @onclick="ClearAllFilters">
+                            清除筛选
                         </button>
                     }
                 </div>
@@ -32,8 +50,8 @@
             <input class="ls-input ls-proto-search ls-mono"
                    type="text"
                    placeholder="搜索日志内容..."
-                   @bind="_searchText"
-                   @bind:event="oninput" />
+                   value="@_searchText"
+                   @oninput="OnSearchInput" />
 
             <button type="button"
                     class="ls-btn-subtle @(_isConfigOpen ? "is-accent" : string.Empty)"
@@ -50,6 +68,18 @@
                 <div class="ls-empty-state">
                     <div class="ls-empty-title">尚未配置表头列</div>
                     <p class="ls-empty-hint">点击右上角「配置表头」添加列并绑定协议字段。</p>
+                </div>
+            }
+            else if (_renderedRows.Count == 0 && HasActiveFilter && _unfilteredRowCount > 0)
+            {
+                <div class="ls-empty-state">
+                    <div class="ls-empty-title">当前筛选条件下无匹配日志</div>
+                    <p class="ls-empty-hint">
+                        当前共有 @_unfilteredRowCount 条日志，但没有同时满足已选筛选条件的行。
+                    </p>
+                    <button type="button" class="ls-btn-subtle is-accent" @onclick="ClearAllFilters">
+                        清除筛选
+                    </button>
                 </div>
             }
             else if (_renderedRows.Count == 0)
@@ -186,7 +216,7 @@
 
                 <div class="ls-log-config-section">
                     <div class="ls-log-config-subhead">
-                        <span>条件着色与快捷过滤（如 snr &lt; -4 标红）</span>
+                        <span>条件着色与快捷过滤（按顺序优先，支持区间如 1~40）</span>
                         <button type="button" class="ls-link-btn" @onclick="AddColorRuleAsync">+ 添加条件</button>
                     </div>
                     <div class="ls-log-col-editors">
@@ -195,6 +225,18 @@
                             var rule = Config.LogColorRules[i];
                             var ruleIdx = i;
                             <div class="ls-log-col-editor-row">
+                                <div class="ls-rule-order-btns">
+                                    <button type="button"
+                                            class="ls-rule-order-btn"
+                                            title="上移（提高着色优先级）"
+                                            disabled="@(ruleIdx == 0)"
+                                            @onclick="() => MoveColorRuleAsync(ruleIdx, -1)">↑</button>
+                                    <button type="button"
+                                            class="ls-rule-order-btn"
+                                            title="下移（降低着色优先级）"
+                                            disabled="@(ruleIdx == Config.LogColorRules.Count - 1)"
+                                            @onclick="() => MoveColorRuleAsync(ruleIdx, 1)">↓</button>
+                                </div>
                                 <input class="ls-input ls-sm-input ls-mono"
                                        type="text"
                                        placeholder="字段名，如 lora.snr"
@@ -209,7 +251,7 @@
                                             AriaLabel="比较运算符" />
                                 <input class="ls-input ls-xs-input ls-mono"
                                        type="text"
-                                       placeholder="阈值"
+                                       placeholder="@(rule.Operator == ColorMatchOperator.Between ? "1~40" : "阈值")"
                                        value="@rule.MatchValue"
                                        @oninput="e => UpdateColorRuleAsync(rule, r => r.MatchValue = e.Value?.ToString() ?? string.Empty)" />
                                 <LinkSelect TValue="string"
@@ -242,7 +284,8 @@
         new(ColorMatchOperator.LessThan, "<"),
         new(ColorMatchOperator.LessOrEqual, "<="),
         new(ColorMatchOperator.GreaterThan, ">"),
-        new(ColorMatchOperator.GreaterOrEqual, ">=")
+        new(ColorMatchOperator.GreaterOrEqual, ">="),
+        new(ColorMatchOperator.Between, "区间")
     ];
 
     private static readonly IReadOnlyList<LinkSelect<string>.SelectOption> _colorOptions =
@@ -280,7 +323,8 @@
 
     private bool _isConfigOpen;
     private string _searchText = string.Empty;
-    private int? _activeQuickRuleIndex;
+    private readonly HashSet<int> _activeQuickRuleIndices = [];
+    private int _unfilteredRowCount;
     private bool _userScrolledUp;
     private bool _pendingScrollToBottom;
     private IReadOnlyList<ParsedFrame> _renderedRows = [];
@@ -288,12 +332,11 @@
     private int _lastFrameCount;
     private bool _disposed;
 
+    private bool HasActiveFilter => _activeQuickRuleIndices.Count > 0 || !string.IsNullOrWhiteSpace(_searchText);
+
     protected override void OnParametersSet()
     {
-        if (_activeQuickRuleIndex is int idx && (idx < 0 || idx >= Config.LogColorRules.Count))
-        {
-            _activeQuickRuleIndex = null;
-        }
+        _activeQuickRuleIndices.RemoveWhere(idx => idx < 0 || idx >= Config.LogColorRules.Count);
 
         // 用户上翻翻阅历史时定格当前表格行，避免新数据顶走正在查看的行。
         if (!_userScrolledUp)
@@ -387,6 +430,7 @@
     {
         if (Frames.Count == 0 || Config.LogColumns.Count == 0)
         {
+            _unfilteredRowCount = 0;
             return [];
         }
 
@@ -397,15 +441,18 @@
 
         if (boundKeys.Count == 0)
         {
+            _unfilteredRowCount = 0;
             return [];
         }
 
         var typeFilter = Config.LogFrameTypeFilter?.Trim();
         var keyword = _searchText.Trim();
-        LogColorRule? activeRule = _activeQuickRuleIndex is int rIdx && rIdx >= 0 && rIdx < Config.LogColorRules.Count
-            ? Config.LogColorRules[rIdx]
-            : null;
+        var activeRules = _activeQuickRuleIndices
+            .Where(idx => idx >= 0 && idx < Config.LogColorRules.Count)
+            .Select(idx => Config.LogColorRules[idx])
+            .ToList();
 
+        var totalBeforeFilter = 0;
         var matched = new List<ParsedFrame>();
         // 按时间正序排列（最新在最底部，与主终端一致）。
         for (var i = 0; i < Frames.Count; i++)
@@ -423,7 +470,9 @@
                 continue;
             }
 
-            if (activeRule is not null && !MatchesFrameRule(frame, activeRule))
+            totalBeforeFilter++;
+
+            if (activeRules.Count > 0 && !activeRules.All(rule => MatchesFrameRule(frame, rule)))
             {
                 continue;
             }
@@ -438,6 +487,8 @@
             matched.Add(frame);
         }
 
+        _unfilteredRowCount = totalBeforeFilter;
+
         if (matched.Count > 250)
         {
             matched.RemoveRange(0, matched.Count - 250);
@@ -448,7 +499,32 @@
 
     private void ToggleQuickFilter(int ruleIndex)
     {
-        _activeQuickRuleIndex = _activeQuickRuleIndex == ruleIndex ? null : ruleIndex;
+        if (!_activeQuickRuleIndices.Remove(ruleIndex))
+        {
+            _activeQuickRuleIndices.Add(ruleIndex);
+        }
+
+        _renderedRows = ComputeVisibleRows();
+        if (!_userScrolledUp)
+        {
+            _pendingScrollToBottom = true;
+        }
+    }
+
+    private void OnSearchInput(ChangeEventArgs e)
+    {
+        _searchText = e.Value?.ToString() ?? string.Empty;
+        _renderedRows = ComputeVisibleRows();
+        if (!_userScrolledUp)
+        {
+            _pendingScrollToBottom = true;
+        }
+    }
+
+    private void ClearAllFilters()
+    {
+        _activeQuickRuleIndices.Clear();
+        _searchText = string.Empty;
         _renderedRows = ComputeVisibleRows();
         if (!_userScrolledUp)
         {
@@ -464,6 +540,7 @@
         ColorMatchOperator.LessOrEqual => $"{ShortKey(rule.FieldKey)} <= {rule.MatchValue}",
         ColorMatchOperator.GreaterThan => $"{ShortKey(rule.FieldKey)} > {rule.MatchValue}",
         ColorMatchOperator.GreaterOrEqual => $"{ShortKey(rule.FieldKey)} >= {rule.MatchValue}",
+        ColorMatchOperator.Between => $"{ShortKey(rule.FieldKey)} ∈ {rule.MatchValue}",
         _ => rule.MatchValue
     };
 
@@ -525,10 +602,7 @@
             case ColorMatchOperator.LessOrEqual:
             case ColorMatchOperator.GreaterThan:
             case ColorMatchOperator.GreaterOrEqual:
-                var left = field.NumberValue
-                    ?? (double.TryParse(field.DisplayValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedLeft)
-                        ? parsedLeft
-                        : (double?)null);
+                var left = TryReadNumericValue(field);
                 if (!left.HasValue || !double.TryParse(target, NumberStyles.Float, CultureInfo.InvariantCulture, out var right))
                 {
                     return false;
@@ -543,9 +617,60 @@
                     _ => false
                 };
 
+            case ColorMatchOperator.Between:
+                var value = TryReadNumericValue(field);
+                if (!value.HasValue || !TryParseRange(target, out var minVal, out var maxVal))
+                {
+                    return false;
+                }
+
+                return value.Value >= minVal && value.Value <= maxVal;
+
             default:
                 return false;
         }
+    }
+
+    private static double? TryReadNumericValue(ParsedField field) =>
+        field.NumberValue
+        ?? (double.TryParse(field.DisplayValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : null);
+
+    // 解析形如 "1~40"、"-10 ~ -2"、"1, 40" 或 "1..40" 的闭区间端点，自动兼容高低端写反的情况。
+    private static bool TryParseRange(string text, out double minVal, out double maxVal)
+    {
+        minVal = 0;
+        maxVal = 0;
+
+        string[] parts;
+        if (text.Contains('~'))
+        {
+            parts = text.Split('~', 2, StringSplitOptions.TrimEntries);
+        }
+        else if (text.Contains(".."))
+        {
+            parts = text.Split("..", 2, StringSplitOptions.TrimEntries);
+        }
+        else if (text.Contains(','))
+        {
+            parts = text.Split(',', 2, StringSplitOptions.TrimEntries);
+        }
+        else
+        {
+            parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        }
+
+        if (parts.Length != 2
+            || !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var a)
+            || !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var b))
+        {
+            return false;
+        }
+
+        minVal = Math.Min(a, b);
+        maxVal = Math.Max(a, b);
+        return true;
     }
 
     private static bool MatchesFrameRule(ParsedFrame frame, LogColorRule rule)
@@ -606,6 +731,7 @@
     private Task UpdateColumnAsync(LogColumnConfig col, Action<LogColumnConfig> mutate)
     {
         mutate(col);
+        _renderedRows = ComputeVisibleRows();
         return OnConfigChanged.InvokeAsync();
     }
 
@@ -627,11 +753,29 @@
         return OnConfigChanged.InvokeAsync();
     }
 
+    private Task MoveColorRuleAsync(int index, int delta)
+    {
+        var targetIndex = index + delta;
+        if (index < 0 || index >= Config.LogColorRules.Count
+            || targetIndex < 0 || targetIndex >= Config.LogColorRules.Count)
+        {
+            return Task.CompletedTask;
+        }
+
+        (Config.LogColorRules[index], Config.LogColorRules[targetIndex]) =
+            (Config.LogColorRules[targetIndex], Config.LogColorRules[index]);
+        _activeQuickRuleIndices.Clear();
+        _renderedRows = ComputeVisibleRows();
+        return OnConfigChanged.InvokeAsync();
+    }
+
     private Task RemoveColorRuleAsync(int index)
     {
         if (index >= 0 && index < Config.LogColorRules.Count)
         {
             Config.LogColorRules.RemoveAt(index);
+            _activeQuickRuleIndices.Clear();
+            _renderedRows = ComputeVisibleRows();
         }
 
         return OnConfigChanged.InvokeAsync();
@@ -640,6 +784,7 @@
     private Task UpdateColorRuleAsync(LogColorRule rule, Action<LogColorRule> mutate)
     {
         mutate(rule);
+        _renderedRows = ComputeVisibleRows();
         return OnConfigChanged.InvokeAsync();
     }
 
