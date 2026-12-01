@@ -4648,6 +4648,106 @@ input[type="number"] {
     color: var(--ls-text-muted);
 }
 
+.ls-create-menu-divider {
+    height: 1px;
+    margin: 4px 0;
+    background: var(--ls-border);
+}
+
+.ls-create-import-trigger {
+    color: var(--ls-accent);
+    font-weight: 600;
+}
+
+.ls-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    background: rgba(15, 23, 42, 0.42);
+    backdrop-filter: blur(2px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    animation: ls-backdrop-fade-in 0.16s ease forwards;
+}
+
+.ls-import-modal {
+    width: min(500px, 94vw);
+    border-radius: 14px;
+    background: var(--ls-bg-surface);
+    border: 1px solid var(--ls-border-strong);
+    box-shadow: 0 22px 54px rgba(15, 23, 42, 0.28);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+.ls-import-modal-body {
+    padding: 16px 18px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.ls-import-dropzone {
+    position: relative;
+    padding: 28px 18px;
+    border-radius: 12px;
+    border: 2px dashed var(--ls-border-strong);
+    background: var(--ls-bg-canvas);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 6px;
+    transition: border-color 0.14s ease, background-color 0.14s ease;
+    cursor: pointer;
+}
+
+.ls-import-dropzone:hover {
+    border-color: var(--ls-accent);
+    background: var(--ls-accent-soft);
+}
+
+.ls-import-file-input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+}
+
+.ls-import-dropzone-icon {
+    font-size: 26px;
+    line-height: 1;
+}
+
+.ls-import-dropzone-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--ls-text-primary);
+}
+
+.ls-import-dropzone-sub {
+    font-size: 11.5px;
+    color: var(--ls-text-muted);
+}
+
+.ls-import-picker-row {
+    display: flex;
+    justify-content: flex-end;
+}
+
+.ls-import-paste-body {
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
 .ls-ws-source-group {
     flex-wrap: wrap;
     gap: 8px;

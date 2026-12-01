@@ -43,5 +43,37 @@ namespace LinkStudio.Desktop.Win.Services
                 return accepted ? dialog.FileName : null;
             }).Task;
         }
+
+        public Task<string?> PickSaveFileAsync(string title, string filter, string defaultFileName, string? initialDirectory = null)
+        {
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher is null)
+            {
+                return Task.FromResult<string?>(null);
+            }
+
+            return dispatcher.InvokeAsync(() =>
+            {
+                var dialog = new SaveFileDialog
+                {
+                    Title = title,
+                    Filter = filter,
+                    FileName = defaultFileName,
+                    OverwritePrompt = true
+                };
+
+                if (!string.IsNullOrWhiteSpace(initialDirectory) && Directory.Exists(initialDirectory))
+                {
+                    dialog.InitialDirectory = initialDirectory;
+                }
+
+                var owner = Application.Current?.MainWindow;
+                var accepted = owner is not null
+                    ? dialog.ShowDialog(owner) == true
+                    : dialog.ShowDialog() == true;
+
+                return accepted ? dialog.FileName : null;
+            }).Task;
+        }
     }
 }
