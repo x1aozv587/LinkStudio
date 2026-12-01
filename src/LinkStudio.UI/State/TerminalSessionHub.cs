@@ -84,7 +84,7 @@ namespace LinkStudio.UI.State
         private readonly List<TerminalLogEntry> _entries = [];
         private readonly List<TerminalFilterRule> _rules = [];
         private IReadOnlyList<CompiledFilterRule> _compiledRules = [];
-        private readonly List<ParsedFrame> _parsedFrames = [];
+        private readonly Queue<ParsedFrame> _parsedFrames = new(512);
         private readonly Dictionary<string, LiveFieldState> _liveFields = new(StringComparer.Ordinal);
         private readonly Dictionary<string, NumericSeriesBuffer> _numericSeries = new(StringComparer.Ordinal);
         private readonly Dictionary<string, SatelliteSignal> _satellites = new(StringComparer.Ordinal);
@@ -162,7 +162,8 @@ namespace LinkStudio.UI.State
 
         public void AddParsedFrame(ParsedFrame frame)
         {
-            const int MaxRecentFrames = 400;
+            // PC 端保留最近 10 万条解析帧（Queue O(1) 滚动淘汰），既供现场全量 CSV 导出，又避免内存无限增长。
+            const int MaxRecentFrames = 100_000;
             lock (_gate)
             {
                 _totalParsedCount++;
@@ -171,10 +172,10 @@ namespace LinkStudio.UI.State
                     _invalidFrameCount++;
                 }
 
-                _parsedFrames.Add(frame);
-                if (_parsedFrames.Count > MaxRecentFrames)
+                _parsedFrames.Enqueue(frame);
+                while (_parsedFrames.Count > MaxRecentFrames)
                 {
-                    _parsedFrames.RemoveRange(0, _parsedFrames.Count - MaxRecentFrames);
+                    _parsedFrames.Dequeue();
                 }
 
                 if (frame.IsValid)
@@ -248,21 +249,30 @@ namespace LinkStudio.UI.State
 
         public IReadOnlyList<ParsedFrame> GetParsedFramesSnapshot()
         {
+            const int MaxProtocolViewFrames = 400;
             lock (_gate)
             {
+                var skip = Math.Max(0, _parsedFrames.Count - MaxProtocolViewFrames);
                 return _parsedFrames
+                    .Skip(skip)
                     .Where(f => MatchesProtocolFilter(f.ProtocolName, _protocolFilter))
                     .Reverse()
                     .ToArray();
             }
         }
 
-        // 返回按时间正序排列的全部有效解析帧，供自定义画板里的 LogTableWidget 展示完整日志流。
-        public IReadOnlyList<ParsedFrame> GetStructuredLogFramesSnapshot()
+        // 返回按时间正序排列的有效解析帧；默认仅取末尾 2000 条保证 UI 丝滑，导出 CSV 时传入 0 可取全部 10 万条缓存。
+        public IReadOnlyList<ParsedFrame> GetStructuredLogFramesSnapshot(int maxTail = 2000)
         {
             lock (_gate)
             {
-                return _parsedFrames
+                IEnumerable<ParsedFrame> source = _parsedFrames;
+                if (maxTail > 0 && _parsedFrames.Count > maxTail)
+                {
+                    source = _parsedFrames.Skip(_parsedFrames.Count - maxTail);
+                }
+
+                return source
                     .Where(f => f.IsValid)
                     .ToArray();
             }
@@ -278,7 +288,7 @@ namespace LinkStudio.UI.State
             }
         }
 
-        public IReadOnlyList<NumericSeriesSnapshot> GetNumericSeriesSnapshot(IEnumerable<string>? keys = null)
+        public IReadOnlyList<NumericSeriesSnapshot> GetNumericSeriesSnapshot(IEnumerable<string>? keys = null, int maxTail = 2000)
         {
             lock (_gate)
             {
@@ -286,7 +296,7 @@ namespace LinkStudio.UI.State
                 {
                     return _numericSeries.Values
                         .OrderBy(b => b.Key, StringComparer.Ordinal)
-                        .Select(b => b.ToSnapshot())
+                        .Select(b => b.ToSnapshot(maxTail))
                         .ToArray();
                 }
 
@@ -295,7 +305,7 @@ namespace LinkStudio.UI.State
                 {
                     if (_numericSeries.TryGetValue(key, out var buffer))
                     {
-                        result.Add(buffer.ToSnapshot());
+                        result.Add(buffer.ToSnapshot(maxTail));
                     }
                 }
 
@@ -710,8 +720,8 @@ namespace LinkStudio.UI.State
 
         private sealed class NumericSeriesBuffer
         {
-            // 保留最近 2000 个采样点供波形图缩略图预览与历史回看，避免长时间运行内存无限增长。
-            private const int MaxSamples = 2000;
+            // PC 端每通道缓存最近 100,000 个采样点供全量 CSV 导出，界面实时波形默认仅切末尾 2000 点保持流畅。
+            private const int MaxSamples = 100_000;
             private readonly Queue<NumericSample> _samples = new(256);
 
             public NumericSeriesBuffer(string key, string protocolName, string? unit)
@@ -741,9 +751,17 @@ namespace LinkStudio.UI.State
                 _samples.Enqueue(new NumericSample(timestampMs, value));
             }
 
-            public NumericSeriesSnapshot ToSnapshot()
+            public NumericSeriesSnapshot ToSnapshot(int maxTail = 2000)
             {
-                var arr = _samples.ToArray();
+                NumericSample[] arr;
+                if (maxTail > 0 && _samples.Count > maxTail)
+                {
+                    arr = _samples.Skip(_samples.Count - maxTail).ToArray();
+                }
+                else
+                {
+                    arr = _samples.ToArray();
+                }
                 if (arr.Length == 0)
                 {
                     return new NumericSeriesSnapshot(Key, ProtocolName, Unit, 0, 0, 0, 0, 0, arr);

@@ -4648,6 +4648,11 @@ input[type="number"] {
     color: var(--ls-text-muted);
 }
 
+.ls-wave-export-btn {
+    margin-left: auto;
+    flex-shrink: 0;
+}
+
 .ls-create-menu-divider {
     height: 1px;
     margin: 4px 0;

@@ -1,4 +1,5 @@
 @using System.Globalization
+@using System.Text
 @using LinkStudio.Core.Protocols
 @using LinkStudio.Core.Workspaces
 @implements IAsyncDisposable
@@ -67,6 +68,16 @@
                     @onclick="() => _isConfigOpen = !_isConfigOpen">
                 配置表头
             </button>
+
+            @if (FilePicker.IsSupported)
+            {
+                <button type="button"
+                        class="ls-btn-subtle"
+                        disabled="@(_renderedRows.Count == 0)"
+                        @onclick="ExportCsvAsync">
+                    @(_exportToast ?? "导出 CSV")
+                </button>
+            }
         </div>
     </header>
 
@@ -326,11 +337,20 @@
     [Inject]
     private IJSRuntime JS { get; set; } = default!;
 
+    [Inject]
+    private IFilePickerService FilePicker { get; set; } = default!;
+
+    [Inject]
+    private WorkbenchSettings Settings { get; set; } = default!;
+
     [Parameter, EditorRequired]
     public WidgetConfig Config { get; set; } = default!;
 
     [Parameter]
     public IReadOnlyList<ParsedFrame> Frames { get; set; } = [];
+
+    [Parameter]
+    public TerminalSessionHub? ActiveHub { get; set; }
 
     [Parameter]
     public bool IsEditing { get; set; }
@@ -376,6 +396,7 @@
     private long _lastTailTimestamp;
     private int _lastFrameCount;
     private ParsedFrame? _copiedRow;
+    private string? _exportToast;
     private CancellationTokenSource? _copyToastCts;
     private bool _disposed;
 
@@ -538,11 +559,15 @@
         }
     }
 
-    private IReadOnlyList<ParsedFrame> ComputeVisibleRows()
+    private IReadOnlyList<ParsedFrame> ComputeVisibleRows(bool applyDisplayLimit = true, IReadOnlyList<ParsedFrame>? sourceFrames = null)
     {
-        if (Frames.Count == 0 || Config.LogColumns.Count == 0)
+        var frames = sourceFrames ?? Frames;
+        if (frames.Count == 0 || Config.LogColumns.Count == 0)
         {
-            _unfilteredRowCount = 0;
+            if (sourceFrames is null)
+            {
+                _unfilteredRowCount = 0;
+            }
             return [];
         }
 
@@ -553,7 +578,10 @@
 
         if (boundKeys.Count == 0)
         {
-            _unfilteredRowCount = 0;
+            if (sourceFrames is null)
+            {
+                _unfilteredRowCount = 0;
+            }
             return [];
         }
 
@@ -567,9 +595,9 @@
         var totalBeforeFilter = 0;
         var matched = new List<ParsedFrame>();
         // 按时间正序排列（最新在最底部，与主终端一致）。
-        for (var i = 0; i < Frames.Count; i++)
+        for (var i = 0; i < frames.Count; i++)
         {
-            var frame = Frames[i];
+            var frame = frames[i];
             if (!string.IsNullOrEmpty(typeFilter)
                 && !frame.FrameType.Contains(typeFilter, StringComparison.OrdinalIgnoreCase)
                 && !frame.ProtocolName.Contains(typeFilter, StringComparison.OrdinalIgnoreCase))
@@ -599,11 +627,15 @@
             matched.Add(frame);
         }
 
-        _unfilteredRowCount = totalBeforeFilter;
-
-        if (matched.Count > 250)
+        if (sourceFrames is null)
         {
-            matched.RemoveRange(0, matched.Count - 250);
+            _unfilteredRowCount = totalBeforeFilter;
+        }
+
+        var displayLimit = Math.Max(50, Settings.Serial.MaxDisplayLines);
+        if (applyDisplayLimit && matched.Count > displayLimit)
+        {
+            matched.RemoveRange(0, matched.Count - displayLimit);
         }
 
         return matched;
@@ -898,6 +930,85 @@
         mutate(rule);
         _renderedRows = ComputeVisibleRows();
         return OnConfigChanged.InvokeAsync();
+    }
+
+    private async Task ExportCsvAsync()
+    {
+        var allFrames = ActiveHub is not null
+            ? ActiveHub.GetStructuredLogFramesSnapshot(maxTail: 0)
+            : Frames;
+        var rows = ComputeVisibleRows(applyDisplayLimit: false, sourceFrames: allFrames);
+        if (rows.Count == 0 || Config.LogColumns.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var rawTitle = string.IsNullOrWhiteSpace(Config.Title) ? "log_table" : Config.Title.Trim();
+            var invalid = Path.GetInvalidFileNameChars();
+            var safeTitle = new string(rawTitle.Select(ch => invalid.Contains(ch) ? '_' : ch).ToArray());
+            var defaultName = $"{safeTitle}_{DateTime.Now:yyyyMMdd_HHmmss}.csv";
+
+            var targetPath = await FilePicker.PickSaveFileAsync(
+                "导出日志表为 CSV",
+                "CSV 文件 (*.csv)|*.csv|所有文件 (*.*)|*.*",
+                defaultName);
+            if (string.IsNullOrWhiteSpace(targetPath))
+            {
+                return;
+            }
+
+            var sb = new StringBuilder(rows.Count * 64);
+            sb.Append("时间");
+            foreach (var col in Config.LogColumns)
+            {
+                sb.Append(',');
+                sb.Append(EscapeCsvCell(string.IsNullOrWhiteSpace(col.Header) ? col.FieldKey : col.Header));
+            }
+            sb.AppendLine();
+
+            foreach (var row in rows)
+            {
+                sb.Append(DateTimeOffset.FromUnixTimeMilliseconds(row.TimestampMs).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff"));
+                foreach (var col in Config.LogColumns)
+                {
+                    sb.Append(',');
+                    sb.Append(EscapeCsvCell(FormatField(FindField(row, col.FieldKey))));
+                }
+                sb.AppendLine();
+            }
+
+            // 写入 UTF-8 BOM，确保 Windows 直接用 Excel 双击打开时中文表头与单位不乱码。
+            await File.WriteAllTextAsync(targetPath, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+            _exportToast = "已导出 ✓";
+            StateHasChanged();
+            await Task.Delay(1600);
+            if (!_disposed)
+            {
+                _exportToast = null;
+                StateHasChanged();
+            }
+        }
+        catch (Exception error)
+        {
+            Serilog.Log.Warning(error, "导出日志表 CSV 失败");
+        }
+    }
+
+    private static string EscapeCsvCell(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return string.Empty;
+        }
+
+        if (text.IndexOfAny([',', '"', '\r', '\n']) < 0)
+        {
+            return text;
+        }
+
+        return "\"" + text.Replace("\"", "\"\"") + "\"";
     }
 
     private async Task CopyRowAsync(ParsedFrame row)
