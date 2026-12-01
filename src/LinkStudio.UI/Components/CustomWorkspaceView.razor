@@ -144,8 +144,8 @@
 
             <button type="button"
                     class="ls-btn-subtle"
-                    title="复制当前画板的 .linkworkspace JSON 配置到剪贴板"
-                    @onclick="ExportToClipboardAsync">
+                    title="将当前画板导出为 .linkworkspace / .json 文件"
+                    @onclick="ExportWorkspaceAsync">
                 @(_exportToast ?? "导出")
             </button>
 
@@ -434,6 +434,9 @@
 
     [Inject]
     private IWorkspaceStore WorkspaceStore { get; set; } = default!;
+
+    [Inject]
+    private IFilePickerService FilePicker { get; set; } = default!;
 
     [Inject]
     private IJSRuntime JS { get; set; } = default!;
@@ -893,15 +896,34 @@
         await OnWorkspaceMutated.InvokeAsync();
     }
 
-    private async Task ExportToClipboardAsync()
+    private async Task ExportWorkspaceAsync()
     {
         try
         {
             var json = WorkspaceStore.Serialize(Workspace);
-            _jsModule ??= await JS.InvokeAsync<IJSObjectReference>(
-                "import", "./_content/LinkStudio.UI/js/workbench.js");
-            await _jsModule.InvokeVoidAsync("copyTextToClipboard", json, false);
-            _exportToast = "已复制 JSON";
+            if (FilePicker.IsSupported)
+            {
+                var safeName = SanitizeFileName(Workspace.Name);
+                var targetPath = await FilePicker.PickSaveFileAsync(
+                    "导出画板配置文件",
+                    "LinkStudio 画板 (*.linkworkspace)|*.linkworkspace|JSON 文件 (*.json)|*.json|所有文件 (*.*)|*.*",
+                    $"{safeName}.linkworkspace");
+                if (string.IsNullOrWhiteSpace(targetPath))
+                {
+                    return;
+                }
+
+                await File.WriteAllTextAsync(targetPath, json, System.Text.Encoding.UTF8);
+                _exportToast = "已导出 ✓";
+            }
+            else
+            {
+                _jsModule ??= await JS.InvokeAsync<IJSObjectReference>(
+                    "import", "./_content/LinkStudio.UI/js/workbench.js");
+                await _jsModule.InvokeVoidAsync("copyTextToClipboard", json, false);
+                _exportToast = "已复制 JSON";
+            }
+
             StateHasChanged();
             await Task.Delay(1600);
             if (!_disposed)
@@ -912,8 +934,16 @@
         }
         catch (Exception error)
         {
-            Serilog.Log.Warning(error, "导出工作空间到剪贴板失败");
+            Serilog.Log.Warning(error, "导出工作空间文件失败");
         }
+    }
+
+    private static string SanitizeFileName(string? name)
+    {
+        var raw = string.IsNullOrWhiteSpace(name) ? "workspace" : name.Trim();
+        var invalid = Path.GetInvalidFileNameChars();
+        var chars = raw.Select(ch => invalid.Contains(ch) ? '_' : ch).ToArray();
+        return new string(chars);
     }
 
     private async Task DetachDragAsync()

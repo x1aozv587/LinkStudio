@@ -8,5 +8,7 @@ namespace LinkStudio.UI.Services
         bool IsSupported { get; }
 
         Task<string?> PickFileAsync(string title, string filter, string? initialDirectory = null);
+
+        Task<string?> PickSaveFileAsync(string title, string filter, string defaultFileName, string? initialDirectory = null);
     }
 }

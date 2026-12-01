@@ -2,6 +2,7 @@
 @using LinkStudio.Core.Services
 @using LinkStudio.Core.Services.Interfaces
 @using LinkStudio.Core.Workspaces
+@using Microsoft.AspNetCore.Components.Forms
 @implements IAsyncDisposable
 
 <div class="ls-app-shell" data-theme="@_settings.GetThemeKey()">
@@ -88,40 +89,32 @@
                             <span>空白画板</span>
                             <span class="ls-suggest-val">自由拼装</span>
                         </button>
-                        <button type="button" class="ls-combobox-option" @onclick="() => CreateWorkspaceAsync(WorkspaceDocument.CreateImuTemplate())">
-                            <span>IMU 调试模板</span>
-                            <span class="ls-suggest-val">KPI + 波形</span>
+                        <button type="button" class="ls-combobox-option" @onclick='() => CreateWorkspaceAsync(WorkspaceDocument.CreateImuTemplate("指标与实时波形"))'>
+                            <span>指标与实时波形</span>
+                            <span class="ls-suggest-val">KPI + 曲线</span>
                         </button>
-                        <button type="button" class="ls-combobox-option" @onclick="() => CreateWorkspaceAsync(WorkspaceDocument.CreateGnssTemplate())">
-                            <span>GNSS 监控模板</span>
-                            <span class="ls-suggest-val">天空图 + SNR</span>
+                        <button type="button" class="ls-combobox-option" @onclick="() => CreateWorkspaceAsync(WorkspaceDocument.CreateCommandConsoleTemplate())">
+                            <span>收发控制台</span>
+                            <span class="ls-suggest-val">指令组 + 日志</span>
                         </button>
-                        <button type="button" class="ls-combobox-option" @onclick="() => CreateWorkspaceAsync(WorkspaceDocument.CreateLoraAtTemplate())">
-                            <span>LoRa AT 监控模板</span>
-                            <span class="ls-suggest-val">文本分隔 + 日志表</span>
+                        <button type="button" class="ls-combobox-option" @onclick='() => CreateWorkspaceAsync(WorkspaceDocument.CreateLoraAtTemplate("文本协议日志"))'>
+                            <span>文本协议日志</span>
+                            <span class="ls-suggest-val">分隔 + 日志表</span>
                         </button>
-                        <button type="button" class="ls-combobox-option" @onclick="() => CreateWorkspaceAsync(WorkspaceDocument.CreateBinaryLogTemplate())">
-                            <span>二进制日志助手</span>
-                            <span class="ls-suggest-val">二进制帧 + 波形</span>
+                        <button type="button" class="ls-combobox-option" @onclick='() => CreateWorkspaceAsync(WorkspaceDocument.CreateBinaryLogTemplate("二进制帧日志"))'>
+                            <span>二进制帧日志</span>
+                            <span class="ls-suggest-val">二进制 + 波形</span>
+                        </button>
+                        <button type="button" class="ls-combobox-option" @onclick='() => CreateWorkspaceAsync(WorkspaceDocument.CreateGnssTemplate("卫星信号视图"))'>
+                            <span>卫星信号视图</span>
+                            <span class="ls-suggest-val">天空图 + 载噪比</span>
                         </button>
 
-                        <div class="ls-create-import-box">
-                            <div class="ls-create-import-label">或粘贴 .linkworkspace JSON 导入</div>
-                            <textarea class="ls-input ls-create-import-input ls-mono"
-                                      rows="3"
-                                      placeholder="粘贴导出的工作空间 JSON..."
-                                      @bind="_importJson"></textarea>
-                            @if (_importError is not null)
-                            {
-                                <div class="ls-rule-inline-error">@_importError</div>
-                            }
-                            <button type="button"
-                                    class="ls-btn-subtle is-accent"
-                                    disabled="@string.IsNullOrWhiteSpace(_importJson)"
-                                    @onclick="ImportWorkspaceAsync">
-                                导入画板
-                            </button>
-                        </div>
+                        <div class="ls-create-menu-divider"></div>
+                        <button type="button" class="ls-combobox-option ls-create-import-trigger" @onclick="OpenImportModal">
+                            <span>导入画板文件…</span>
+                            <span class="ls-suggest-val">拖入 / 选择</span>
+                        </button>
                     </div>
                 }
             </div>
@@ -179,6 +172,71 @@
             </div>
         }
     </main>
+
+    @if (_isImportModalOpen)
+    {
+        <div class="ls-modal-backdrop"
+             @onpointerdown="() => _importBackdropPointerDown = true"
+             @onclick="OnImportBackdropClick">
+            <div class="ls-import-modal"
+                 role="dialog"
+                 aria-label="导入画板文件"
+                 @onpointerdown="() => _importBackdropPointerDown = false"
+                 @onpointerdown:stopPropagation="true"
+                 @onclick:stopPropagation="true">
+                <header class="ls-drawer-header">
+                    <div>
+                        <h3>导入画板配置</h3>
+                        <p class="ls-drawer-subtitle">支持直接拖入 <code>.linkworkspace</code> 或 <code>.json</code> 文件，或手动选择本地文件。</p>
+                    </div>
+                    <button type="button" class="ls-icon-btn" aria-label="关闭" @onclick="CloseImportModal">×</button>
+                </header>
+
+                <div class="ls-import-modal-body">
+                    <div class="ls-import-dropzone">
+                        <InputFile class="ls-import-file-input"
+                                   accept=".linkworkspace,.json"
+                                   OnChange="OnImportFileDroppedAsync" />
+                        <div class="ls-import-dropzone-icon" aria-hidden="true">📂</div>
+                        <div class="ls-import-dropzone-title">将 .linkworkspace / .json 文件拖放到此处</div>
+                        <div class="ls-import-dropzone-sub">或点击此区域浏览选择文件</div>
+                    </div>
+
+                    @if (FilePicker.IsSupported)
+                    {
+                        <div class="ls-import-picker-row">
+                            <button type="button" class="ls-btn-subtle is-accent" @onclick="PickImportFileAsync">
+                                选择本地文件…
+                            </button>
+                        </div>
+                    }
+
+                    @if (_importError is not null)
+                    {
+                        <div class="ls-sample-result is-bad ls-mono">@_importError</div>
+                    }
+
+                    <details class="ls-hex-crc-details">
+                        <summary class="ls-hex-crc-summary">或手动粘贴 JSON 内容</summary>
+                        <div class="ls-import-paste-body">
+                            <textarea class="ls-input ls-crc-textarea ls-mono"
+                                      rows="6"
+                                      placeholder="粘贴 .linkworkspace JSON 内容..."
+                                      @bind="_importJson"></textarea>
+                            <div class="ls-import-picker-row">
+                                <button type="button"
+                                        class="ls-btn-subtle is-accent"
+                                        disabled="@string.IsNullOrWhiteSpace(_importJson)"
+                                        @onclick="ImportWorkspaceAsync">
+                                    从文本导入
+                                </button>
+                            </div>
+                        </div>
+                    </details>
+                </div>
+            </div>
+        </div>
+    }
 </div>
 
 @code {
@@ -204,12 +262,17 @@
     private WorkspaceChannelManager ChannelManager { get; set; } = default!;
 
     [Inject]
+    private IFilePickerService FilePicker { get; set; } = default!;
+
+    [Inject]
     private WorkbenchSettings _settings { get; set; } = default!;
 
     private readonly List<WorkspaceDocument> _workspaces = [];
     private AppPage _activePage = AppPage.Terminal;
     private string? _activeWorkspaceId;
     private bool _isCreateMenuOpen;
+    private bool _isImportModalOpen;
+    private bool _importBackdropPointerDown;
     private string _importJson = string.Empty;
     private string? _importError;
     private CancellationTokenSource? _saveDebounceCts;
@@ -324,12 +387,83 @@
         }
     }
 
-    private async Task ImportWorkspaceAsync()
+    private void OpenImportModal()
     {
-        var parsed = WorkspaceStore.TryDeserialize(_importJson);
+        _isCreateMenuOpen = false;
+        _importError = null;
+        _isImportModalOpen = true;
+    }
+
+    private void CloseImportModal()
+    {
+        _isImportModalOpen = false;
+        _importError = null;
+    }
+
+    private void OnImportBackdropClick()
+    {
+        if (!_importBackdropPointerDown)
+        {
+            return;
+        }
+
+        _importBackdropPointerDown = false;
+        CloseImportModal();
+    }
+
+    private async Task PickImportFileAsync()
+    {
+        _importError = null;
+        try
+        {
+            var path = await FilePicker.PickFileAsync(
+                "选择要导入的画板文件",
+                "LinkStudio 画板 (*.linkworkspace;*.json)|*.linkworkspace;*.json|所有文件 (*.*)|*.*");
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return;
+            }
+
+            var content = await File.ReadAllTextAsync(path, System.Text.Encoding.UTF8);
+            await ImportFromJsonContentAsync(content);
+        }
+        catch (Exception error)
+        {
+            _importError = $"读取文件失败：{error.Message}";
+        }
+    }
+
+    private async Task OnImportFileDroppedAsync(Microsoft.AspNetCore.Components.Forms.InputFileChangeEventArgs e)
+    {
+        _importError = null;
+        try
+        {
+            var file = e.File;
+            if (file is null)
+            {
+                return;
+            }
+
+            // 限制单个画板配置文件最大 5 MB，防止误拖入大日志文件导致界面卡顿。
+            await using var stream = file.OpenReadStream(maxAllowedSize: 5 * 1024 * 1024);
+            using var reader = new StreamReader(stream, System.Text.Encoding.UTF8);
+            var content = await reader.ReadToEndAsync();
+            await ImportFromJsonContentAsync(content);
+        }
+        catch (Exception error)
+        {
+            _importError = $"读取文件失败：{error.Message}";
+        }
+    }
+
+    private Task ImportWorkspaceAsync() => ImportFromJsonContentAsync(_importJson);
+
+    private async Task ImportFromJsonContentAsync(string json)
+    {
+        var parsed = WorkspaceStore.TryDeserialize(json);
         if (parsed is null)
         {
-            _importError = "JSON 格式无效，请检查粘贴内容。";
+            _importError = "文件或 JSON 格式无效，请确认是有效的 .linkworkspace 配置文件。";
             return;
         }
 
@@ -338,6 +472,7 @@
         parsed.CreatedAt = DateTimeOffset.UtcNow;
         _importJson = string.Empty;
         _importError = null;
+        _isImportModalOpen = false;
         await CreateWorkspaceAsync(parsed);
     }
 

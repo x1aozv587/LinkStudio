@@ -250,6 +250,22 @@ namespace LinkStudio.Core.Workspaces
             Widgets = []
         };
 
+        public static WorkspaceDocument CreateCommandConsoleTemplate(string? name = null) => new()
+        {
+            Name = string.IsNullOrWhiteSpace(name) ? "收发控制台" : name.Trim(),
+            Widgets =
+            [
+                WidgetConfig.CreateDefault(WidgetKind.CommandDeck),
+                WidgetConfig.CreateDefault(WidgetKind.LogTable),
+                new WidgetConfig
+                {
+                    Type = WidgetKind.FieldTable,
+                    Title = "实时字段表",
+                    ColSpan = 12
+                }
+            ]
+        };
+
         public static WorkspaceDocument CreateImuTemplate(string? name = null) => new()
         {
             Name = string.IsNullOrWhiteSpace(name) ? "IMU 调试" : name.Trim(),
