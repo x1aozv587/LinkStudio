@@ -201,6 +201,9 @@
     private TerminalSessionHub SessionHub { get; set; } = default!;
 
     [Inject]
+    private WorkspaceChannelManager ChannelManager { get; set; } = default!;
+
+    [Inject]
     private WorkbenchSettings _settings { get; set; } = default!;
 
     private readonly List<WorkspaceDocument> _workspaces = [];
@@ -378,6 +381,7 @@
 
     private async Task DeleteWorkspaceAsync(string workspaceId)
     {
+        await ChannelManager.RemoveSessionAsync(workspaceId);
         _workspaces.RemoveAll(w => string.Equals(w.Id, workspaceId, StringComparison.Ordinal));
         if (string.Equals(_activeWorkspaceId, workspaceId, StringComparison.Ordinal))
         {
