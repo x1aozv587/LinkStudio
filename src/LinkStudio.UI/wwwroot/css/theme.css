@@ -4648,6 +4648,163 @@ input[type="number"] {
     color: var(--ls-text-muted);
 }
 
+.ls-ws-source-group {
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.ls-ws-source-switch {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--ls-bg-elevated);
+    border: 1px solid var(--ls-border);
+}
+
+.ls-ws-source-btn {
+    padding: 3px 9px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ls-text-secondary);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.ls-ws-source-btn.is-active {
+    background: var(--ls-bg-surface);
+    color: var(--ls-accent);
+    box-shadow: var(--ls-shadow-sm);
+}
+
+.ls-ws-serial-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.ls-ws-port-select {
+    min-width: 120px;
+    max-width: 190px;
+    height: 28px;
+}
+
+.ls-ws-baud-input {
+    width: 82px;
+    height: 28px;
+    font-size: 12px;
+    padding: 0 7px;
+}
+
+.ls-ws-source-error {
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    color: var(--ls-danger-text);
+}
+
+.ls-cmd-deck-widget {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.ls-cmd-deck-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.ls-cmd-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-width: 112px;
+    padding: 8px 12px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform 0.1s ease, filter 0.14s ease, opacity 0.14s ease;
+}
+
+.ls-cmd-btn:hover:not(:disabled) {
+    filter: brightness(0.96);
+}
+
+.ls-cmd-btn:active:not(:disabled) {
+    transform: translateY(1px);
+}
+
+.ls-cmd-btn:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+}
+
+.ls-cmd-btn-meta {
+    font-size: 10.5px;
+    opacity: 0.78;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+}
+
+.ls-cmd-empty {
+    font-size: 12px;
+    color: var(--ls-text-muted);
+    padding: 8px 2px;
+}
+
+.ls-cmd-status {
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.ls-cmd-status.is-ok {
+    background: var(--ls-rx-soft);
+    color: var(--ls-rx);
+}
+
+.ls-cmd-status.is-error {
+    background: var(--ls-danger-soft);
+    color: var(--ls-danger-text);
+}
+
+.ls-cmd-editor-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ls-cmd-editor-card {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--ls-bg-canvas);
+    border: 1px solid var(--ls-border);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.ls-cmd-crlf-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11.5px;
+    color: var(--ls-text-secondary);
+    white-space: nowrap;
+    cursor: pointer;
+}
+
 .ls-copyable-row {
     cursor: pointer;
 }

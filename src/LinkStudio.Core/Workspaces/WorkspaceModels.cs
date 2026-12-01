@@ -35,7 +35,53 @@ namespace LinkStudio.Core.Workspaces
         /// <summary>
         /// 自定义列结构化日志表（支持自定义表头、字段绑定、条件着色与内置搜索）。
         /// </summary>
-        LogTable = 5
+        LogTable = 5,
+
+        /// <summary>
+        /// 快捷指令按钮组（支持文本 / HEX 一键下发到当前画板绑定的数据源）。
+        /// </summary>
+        CommandDeck = 6
+    }
+
+    public sealed class CommandButtonConfig
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+
+        public string Label { get; set; } = "发送指令";
+
+        public string Payload { get; set; } = string.Empty;
+
+        public bool IsHex { get; set; }
+
+        public bool AppendCrLf { get; set; } = true;
+
+        // 可选颜色键：sky / emerald / amber / danger / violet / muted
+        public string ColorKey { get; set; } = "sky";
+    }
+
+    /// <summary>
+    /// 自定义画板的数据来源模式。
+    /// 后续扩展 TCP / UDP / MQTT / HTTP / USB / BLE 时，只需在此追加枚举值与工厂分支，无需修改组件与解析器。
+    /// </summary>
+    public enum WorkspaceSourceMode
+    {
+        FollowTerminal = 0,
+        DedicatedSerial = 1
+    }
+
+    /// <summary>
+    /// 自定义画板的数据源配置（随 .linkworkspace 持久化；启动时默认不自动抢占串口）。
+    /// </summary>
+    public sealed class WorkspaceDataSourceConfig
+    {
+        public WorkspaceSourceMode Mode { get; set; } = WorkspaceSourceMode.FollowTerminal;
+
+        public string? PortName { get; set; }
+
+        public int BaudRate { get; set; } = 115200;
+
+        // 预留给未来 TCP / UDP / MQTT / HTTP / USB 等传输层的通用连接参数字典。
+        public Dictionary<string, string> Options { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
     public sealed class LogColumnConfig
@@ -101,6 +147,9 @@ namespace LinkStudio.Core.Workspaces
 
         public string? LogFrameTypeFilter { get; set; }
 
+        // 快捷指令组组件的按钮列表。
+        public List<CommandButtonConfig> CommandButtons { get; set; } = [];
+
         public static WidgetConfig CreateDefault(WidgetKind type) => type switch
         {
             WidgetKind.Waveform => new WidgetConfig
@@ -153,6 +202,18 @@ namespace LinkStudio.Core.Workspaces
                     new LogColorRule { FieldKey = "log.level", MatchValue = "ERROR", ColorKey = "danger" }
                 ]
             },
+            WidgetKind.CommandDeck => new WidgetConfig
+            {
+                Type = WidgetKind.CommandDeck,
+                Title = "快捷指令组",
+                ColSpan = 12,
+                CommandButtons =
+                [
+                    new CommandButtonConfig { Label = "查询状态", Payload = "AT+STATUS?", IsHex = false, AppendCrLf = true, ColorKey = "sky" },
+                    new CommandButtonConfig { Label = "开始采集", Payload = "AT+START", IsHex = false, AppendCrLf = true, ColorKey = "emerald" },
+                    new CommandButtonConfig { Label = "停止采集", Payload = "AT+STOP", IsHex = false, AppendCrLf = true, ColorKey = "amber" }
+                ]
+            },
             _ => new WidgetConfig { Type = type }
         };
     }
@@ -179,6 +240,9 @@ namespace LinkStudio.Core.Workspaces
 
         // 归属于当前画板的自定义协议解析规则（随 .linkworkspace 一同保存与导出分享）。
         public List<CustomProtocolRule> ProtocolRules { get; set; } = [];
+
+        // 归属于当前画板的数据来源配置（默认跟随主终端，也可切换为独立串口或未来扩展的 TCP/MQTT/USB 等）。
+        public WorkspaceDataSourceConfig Source { get; set; } = new();
 
         public static WorkspaceDocument CreateBlank(string? name = null) => new()
         {

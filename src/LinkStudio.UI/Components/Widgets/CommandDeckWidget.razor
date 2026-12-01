@@ -1,0 +1,284 @@
+@using System.Text
+@using LinkStudio.Core.Helper
+@using LinkStudio.Core.Workspaces
+@implements IDisposable
+
+<section class="ls-widget-card ls-cmd-deck-widget @(_isConfigOpen ? "is-configuring" : string.Empty)" aria-label="@Config.Title">
+    <header class="ls-log-table-head">
+        <div class="ls-log-table-title-group">
+            <span class="ls-widget-title-sm">@(string.IsNullOrWhiteSpace(Config.Title) ? "快捷指令组" : Config.Title)</span>
+            @if (!string.IsNullOrEmpty(_statusMessage))
+            {
+                <span class="ls-cmd-status @(_statusIsError ? "is-error" : "is-ok") ls-mono">@_statusMessage</span>
+            }
+        </div>
+
+        <div class="ls-log-table-tools">
+            <button type="button"
+                    class="ls-btn-subtle @(_isConfigOpen ? "is-accent" : string.Empty)"
+                    @onclick="() => _isConfigOpen = !_isConfigOpen">
+                配置指令
+            </button>
+        </div>
+    </header>
+
+    <div class="ls-cmd-deck-grid">
+        @if (Config.CommandButtons.Count == 0)
+        {
+            <div class="ls-cmd-empty">
+                尚未配置快捷指令，点击右上角「配置指令」添加按钮。
+            </div>
+        }
+        else
+        {
+            @foreach (var btn in Config.CommandButtons)
+            {
+                var isSent = string.Equals(_sentButtonId, btn.Id, StringComparison.Ordinal);
+                <button type="button"
+                        class="ls-cmd-btn ls-log-color-@btn.ColorKey"
+                        disabled="@(!ActiveHub.IsDeviceOpen)"
+                        @onclick="() => SendCommandAsync(btn)">
+                    <span class="ls-cmd-btn-label">@(string.IsNullOrWhiteSpace(btn.Label) ? "未命名指令" : btn.Label)</span>
+                    <span class="ls-cmd-btn-meta ls-mono">
+                        @(btn.IsHex ? "HEX" : "TXT")
+                        @if (isSent)
+                        {
+                            <span class="ls-field-copied-tag" aria-label="已发送">✓</span>
+                        }
+                    </span>
+                </button>
+            }
+        }
+    </div>
+
+    @if (_isConfigOpen)
+    {
+        <div class="ls-drawer-backdrop is-open ls-fixed-backdrop"
+             @onpointerdown="OnConfigBackdropPointerDown"
+             @onclick="OnConfigBackdropClick">
+            <aside class="ls-drawer ls-drawer-wide ls-log-config-drawer"
+                   aria-label="快捷指令配置"
+                   @onpointerdown="OnConfigDrawerPointerDown"
+                   @onpointerdown:stopPropagation="true"
+                   @onclick:stopPropagation="true">
+                <header class="ls-drawer-header">
+                    <div>
+                        <h3>配置指令 · @(string.IsNullOrWhiteSpace(Config.Title) ? "快捷指令组" : Config.Title)</h3>
+                        <p class="ls-drawer-subtitle">点击按钮会自动下发到当前画板绑定的数据源（跟随终端或独立串口）。</p>
+                    </div>
+                    <button type="button" class="ls-icon-btn" aria-label="关闭" @onclick="() => _isConfigOpen = false">×</button>
+                </header>
+
+                <div class="ls-drawer-body ls-log-drawer-body">
+                    <div class="ls-log-config-subhead">
+                        <span>指令按钮列表（@Config.CommandButtons.Count 个）</span>
+                        <button type="button" class="ls-link-btn" @onclick="AddButtonAsync">+ 添加指令</button>
+                    </div>
+
+                    <div class="ls-cmd-editor-list">
+                        @for (var i = 0; i < Config.CommandButtons.Count; i++)
+                        {
+                            var btn = Config.CommandButtons[i];
+                            var idx = i;
+                            <div class="ls-cmd-editor-card">
+                                <div class="ls-proto-col-row">
+                                    <input class="ls-input ls-sm-input"
+                                           type="text"
+                                           placeholder="按钮名称"
+                                           value="@btn.Label"
+                                           @oninput="e => UpdateButtonAsync(btn, b => b.Label = e.Value?.ToString() ?? string.Empty)" />
+                                    <LinkSelect TValue="bool"
+                                                Options="_modeOptions"
+                                                Value="btn.IsHex"
+                                                ValueChanged="v => UpdateButtonAsync(btn, b => b.IsHex = v)"
+                                                CssClass="ls-op-select"
+                                                AriaLabel="发送格式" />
+                                    <LinkSelect TValue="string"
+                                                Options="_colorOptions"
+                                                Value="@btn.ColorKey"
+                                                ValueChanged="v => UpdateButtonAsync(btn, b => b.ColorKey = v)"
+                                                CssClass="ls-color-select"
+                                                AriaLabel="按钮颜色" />
+                                    <button type="button"
+                                            class="ls-icon-btn ls-icon-btn-sm ls-btn-danger-icon"
+                                            title="删除指令"
+                                            @onclick="() => RemoveButtonAsync(idx)">
+                                        ×
+                                    </button>
+                                </div>
+
+                                <div class="ls-proto-col-row">
+                                    <input class="ls-input ls-sm-input ls-mono"
+                                           type="text"
+                                           placeholder="@(btn.IsHex ? "HEX 字节，如 AA 55 01 00" : "文本指令，如 AT+STATUS?")"
+                                           value="@btn.Payload"
+                                           @oninput="e => UpdateButtonAsync(btn, b => b.Payload = e.Value?.ToString() ?? string.Empty)" />
+                                    @if (!btn.IsHex)
+                                    {
+                                        <label class="ls-cmd-crlf-check ls-mono">
+                                            <input type="checkbox"
+                                                   checked="@btn.AppendCrLf"
+                                                   @onchange="e => UpdateButtonAsync(btn, b => b.AppendCrLf = e.Value is bool c && c)" />
+                                            <span>\r\n</span>
+                                        </label>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </aside>
+        </div>
+    }
+</section>
+
+@code {
+    private static readonly IReadOnlyList<LinkSelect<bool>.SelectOption> _modeOptions =
+    [
+        new(false, "文本"),
+        new(true, "HEX")
+    ];
+
+    private static readonly IReadOnlyList<LinkSelect<string>.SelectOption> _colorOptions =
+    [
+        new("sky", "蓝色"),
+        new("emerald", "绿色"),
+        new("amber", "琥珀黄"),
+        new("danger", "红色"),
+        new("violet", "紫色"),
+        new("muted", "灰色")
+    ];
+
+    [Parameter, EditorRequired]
+    public WidgetConfig Config { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public TerminalSessionHub ActiveHub { get; set; } = default!;
+
+    [Parameter]
+    public EventCallback OnConfigChanged { get; set; }
+
+    private bool _isConfigOpen;
+    private bool _configBackdropPointerDown;
+    private string? _sentButtonId;
+    private string? _statusMessage;
+    private bool _statusIsError;
+    private CancellationTokenSource? _toastCts;
+
+    private void OnConfigBackdropPointerDown() => _configBackdropPointerDown = true;
+
+    private void OnConfigDrawerPointerDown() => _configBackdropPointerDown = false;
+
+    private void OnConfigBackdropClick()
+    {
+        if (!_configBackdropPointerDown)
+        {
+            return;
+        }
+
+        _configBackdropPointerDown = false;
+        _isConfigOpen = false;
+    }
+
+    private async Task SendCommandAsync(CommandButtonConfig btn)
+    {
+        if (!ActiveHub.IsDeviceOpen)
+        {
+            await ShowStatusAsync("当前画板数据源未连接", isError: true);
+            return;
+        }
+
+        byte[] payloadBytes;
+        if (btn.IsHex)
+        {
+            if (!DataHelper.TryParseHex(btn.Payload, out payloadBytes, out var error) || payloadBytes.Length == 0)
+            {
+                await ShowStatusAsync(error ?? "HEX 格式无效", isError: true);
+                return;
+            }
+        }
+        else
+        {
+            var text = btn.AppendCrLf ? $"{btn.Payload}\r\n" : btn.Payload;
+            payloadBytes = Encoding.UTF8.GetBytes(text);
+            if (payloadBytes.Length == 0)
+            {
+                await ShowStatusAsync("指令内容为空", isError: true);
+                return;
+            }
+        }
+
+        try
+        {
+            await ActiveHub.SendBytesAsync(payloadBytes);
+            _sentButtonId = btn.Id;
+            await ShowStatusAsync($"已发 {payloadBytes.Length}B", isError: false);
+        }
+        catch (Exception error)
+        {
+            Serilog.Log.Warning(error, "画板快捷指令发送失败: {Label}", btn.Label);
+            await ShowStatusAsync(error.Message, isError: true);
+        }
+    }
+
+    private async Task ShowStatusAsync(string message, bool isError)
+    {
+        _statusMessage = message;
+        _statusIsError = isError;
+        _toastCts?.Cancel();
+        _toastCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _toastCts = cts;
+        StateHasChanged();
+
+        try
+        {
+            await Task.Delay(1500, cts.Token);
+            if (!cts.IsCancellationRequested)
+            {
+                _statusMessage = null;
+                _sentButtonId = null;
+                StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 连续点击发送时由新提示接管。
+        }
+    }
+
+    private Task AddButtonAsync()
+    {
+        Config.CommandButtons.Add(new CommandButtonConfig
+        {
+            Label = $"指令 {Config.CommandButtons.Count + 1}",
+            Payload = "AT",
+            IsHex = false,
+            AppendCrLf = true,
+            ColorKey = "sky"
+        });
+        return OnConfigChanged.InvokeAsync();
+    }
+
+    private Task RemoveButtonAsync(int index)
+    {
+        if (index >= 0 && index < Config.CommandButtons.Count)
+        {
+            Config.CommandButtons.RemoveAt(index);
+        }
+
+        return OnConfigChanged.InvokeAsync();
+    }
+
+    private Task UpdateButtonAsync(CommandButtonConfig btn, Action<CommandButtonConfig> mutate)
+    {
+        mutate(btn);
+        return OnConfigChanged.InvokeAsync();
+    }
+
+    public void Dispose()
+    {
+        _toastCts?.Cancel();
+        _toastCts?.Dispose();
+    }
+}
