@@ -121,6 +121,11 @@ namespace LinkStudio.Core.Models
         public string Theme { get; set; } = "Light";
         public bool AutoSaveAppLogOnStartup { get; set; } = true;
         public string AppLogDirectory { get; set; } = Path.Combine(AppContext.BaseDirectory, "logs", "app");
+        public double? WindowWidth { get; set; }
+        public double? WindowHeight { get; set; }
+        public double? WindowLeft { get; set; }
+        public double? WindowTop { get; set; }
+        public bool WindowMaximized { get; set; }
     }
 
     /// <summary>

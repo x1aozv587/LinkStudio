@@ -9,8 +9,6 @@
     <!-- 最左侧极简导航：顶部是固定工具与自定义画板，左下角是全局设置 -->
     <aside class="ls-activity-rail" aria-label="主导航">
         <div class="ls-rail-top">
-            <div class="ls-brand-mark" title="LinkStudio">LS</div>
-
             <button type="button"
                     class="ls-rail-btn @(_activePage == AppPage.Terminal ? "is-active" : string.Empty)"
                     title="串口终端"
@@ -23,31 +21,6 @@
                 <span class="ls-rail-label">终端</span>
             </button>
 
-            <button type="button"
-                    class="ls-rail-btn @(_activePage == AppPage.Protocol ? "is-active" : string.Empty)"
-                    title="协议监视（NMEA / JSON 结构化解析）"
-                    aria-label="协议监视"
-                    @onclick="() => SelectBuiltInPage(AppPage.Protocol)">
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-                </svg>
-                <span class="ls-rail-label">协议</span>
-            </button>
-
-            <button type="button"
-                    class="ls-rail-btn @(_activePage == AppPage.Dashboard ? "is-active" : string.Empty)"
-                    title="可视化仪表盘（波形图 / KPI / 天空图 / SNR）"
-                    aria-label="可视化"
-                    @onclick="() => SelectBuiltInPage(AppPage.Dashboard)">
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="3" y="3" width="7" height="9" rx="1.5" />
-                    <rect x="14" y="3" width="7" height="5" rx="1.5" />
-                    <rect x="14" y="12" width="7" height="9" rx="1.5" />
-                    <rect x="3" y="16" width="7" height="5" rx="1.5" />
-                </svg>
-                <span class="ls-rail-label">可视化</span>
-            </button>
-
             <div class="ls-rail-divider" aria-hidden="true"></div>
 
             <!-- 用户已保存的自定义画板列表 -->
@@ -56,12 +29,23 @@
                 var wsId = ws.Id;
                 var isSelected = _activePage == AppPage.CustomWorkspace
                     && string.Equals(_activeWorkspaceId, ws.Id, StringComparison.Ordinal);
+                var hasDedicatedConn = ChannelManager.TryGetSession(ws.Id, out var ch) && ch is { IsConnected: true };
                 <button type="button"
                         class="ls-rail-btn @(isSelected ? "is-active" : string.Empty)"
-                        title="@ws.Name（自定义画板）"
+                        title="@ws.Name"
                         aria-label="@ws.Name"
                         @onclick="() => SelectWorkspace(wsId)">
-                    <span class="ls-rail-ws-badge">@GetWorkspaceMonogram(ws.Name)</span>
+                    <span class="ls-rail-ws-icon-wrap">
+                        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="3" y="3" width="18" height="18" rx="3" />
+                            <line x1="3" y1="9" x2="21" y2="9" />
+                            <line x1="10" y1="9" x2="10" y2="21" />
+                        </svg>
+                        @if (hasDedicatedConn)
+                        {
+                            <span class="ls-rail-ws-live-dot" aria-hidden="true"></span>
+                        }
+                    </span>
                     <span class="ls-rail-label ls-rail-ws-label">@ws.Name</span>
                 </button>
             }

@@ -14,12 +14,16 @@ namespace LinkStudio.UI.State
     }
 
     /// <summary>
-    /// 界面外观主题。
+    /// 界面外观主题（包含亮色、清淡护眼与柔和暗色共 8 套）。
     /// </summary>
     public enum AppTheme
     {
         Light,
         WarmPaper,
+        SageEye,
+        MistBlue,
+        SepiaPaper,
+        ForestDark,
         SlateDark,
         Midnight
     }
@@ -35,6 +39,13 @@ namespace LinkStudio.UI.State
         public bool AutoSaveAppLogOnStartup { get; set; } = true;
         public string AppLogDirectory { get; set; } =
             Path.Combine(AppContext.BaseDirectory, "logs", "app");
+
+        // 桌面端主窗口尺寸与位置记忆
+        public double? WindowWidth { get; set; }
+        public double? WindowHeight { get; set; }
+        public double? WindowLeft { get; set; }
+        public double? WindowTop { get; set; }
+        public bool WindowMaximized { get; set; }
     }
 
     /// <summary>
@@ -102,6 +113,10 @@ namespace LinkStudio.UI.State
         public string GetThemeKey() => Studio.Theme switch
         {
             AppTheme.WarmPaper => "warm",
+            AppTheme.SageEye => "sage",
+            AppTheme.MistBlue => "mist",
+            AppTheme.SepiaPaper => "sepia",
+            AppTheme.ForestDark => "forest",
             AppTheme.SlateDark => "slate",
             AppTheme.Midnight => "midnight",
             _ => "light"
@@ -146,6 +161,12 @@ namespace LinkStudio.UI.State
             {
                 Studio.AppLogDirectory = source.Studio.AppLogDirectory;
             }
+
+            Studio.WindowWidth = source.Studio.WindowWidth;
+            Studio.WindowHeight = source.Studio.WindowHeight;
+            Studio.WindowLeft = source.Studio.WindowLeft;
+            Studio.WindowTop = source.Studio.WindowTop;
+            Studio.WindowMaximized = source.Studio.WindowMaximized;
 
             Serial.LastPortName = source.Connection.PortName ?? string.Empty;
             Serial.DefaultBaudRate = source.Connection.BaudRate > 0 ? source.Connection.BaudRate : 1_000_000;
@@ -193,7 +214,12 @@ namespace LinkStudio.UI.State
                 {
                     Theme = Studio.Theme.ToString(),
                     AutoSaveAppLogOnStartup = Studio.AutoSaveAppLogOnStartup,
-                    AppLogDirectory = Studio.AppLogDirectory
+                    AppLogDirectory = Studio.AppLogDirectory,
+                    WindowWidth = Studio.WindowWidth,
+                    WindowHeight = Studio.WindowHeight,
+                    WindowLeft = Studio.WindowLeft,
+                    WindowTop = Studio.WindowTop,
+                    WindowMaximized = Studio.WindowMaximized
                 },
                 Connection = new SerialPortConfig
                 {
