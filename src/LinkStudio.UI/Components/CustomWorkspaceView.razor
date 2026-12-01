@@ -1,4 +1,5 @@
 @using System.Globalization
+@using LinkStudio.Core.Devices.Hid
 @using LinkStudio.Core.Devices.Serial
 @using LinkStudio.Core.Protocols
 @using LinkStudio.Core.Workspaces
@@ -32,6 +33,11 @@
                         @onclick="() => SetSourceModeAsync(WorkspaceSourceMode.DedicatedSerial)">
                     独立串口
                 </button>
+                <button type="button"
+                        class="ls-ws-source-btn @(Workspace.Source.Mode == WorkspaceSourceMode.DedicatedHid ? "is-active" : string.Empty)"
+                        @onclick="() => SetSourceModeAsync(WorkspaceSourceMode.DedicatedHid)">
+                    独立 HID
+                </button>
             </div>
 
             @if (Workspace.Source.Mode == WorkspaceSourceMode.FollowTerminal)
@@ -41,7 +47,7 @@
                     @(_activeHub.IsDeviceOpen ? _activeHub.ActiveDeviceName : "未连接")
                 </span>
             }
-            else
+            else if (Workspace.Source.Mode == WorkspaceSourceMode.DedicatedSerial)
             {
                 var isDedicatedOpen = _activeHub.IsDeviceOpen;
                 <div class="ls-ws-serial-inline">
@@ -67,6 +73,39 @@
                            disabled="@isDedicatedOpen"
                            value="@Workspace.Source.BaudRate"
                            @oninput="OnDedicatedBaudInputAsync" />
+                    <button type="button"
+                            class="ls-btn-subtle @(isDedicatedOpen ? "ls-btn-danger" : "is-accent")"
+                            disabled="@_isConnectingSource"
+                            @onclick="ToggleDedicatedConnectionAsync">
+                        @(isDedicatedOpen ? "断开" : (_isConnectingSource ? "连接中..." : "连接"))
+                    </button>
+                    @if (!string.IsNullOrEmpty(_sourceError))
+                    {
+                        <span class="ls-ws-source-error" title="@_sourceError">@_sourceError</span>
+                    }
+                </div>
+            }
+            else if (Workspace.Source.Mode == WorkspaceSourceMode.DedicatedHid)
+            {
+                var isDedicatedOpen = _activeHub.IsDeviceOpen;
+                var selectedHidPath = Workspace.Source.Options.TryGetValue("hidPath", out var hp) ? hp : string.Empty;
+                <div class="ls-ws-serial-inline">
+                    <LinkSelect TValue="string"
+                                Options="_hidOptions"
+                                Value="@selectedHidPath"
+                                ValueChanged="OnDedicatedHidChangedAsync"
+                                Disabled="isDedicatedOpen"
+                                CssClass="ls-ws-hid-select"
+                                IsMono="true"
+                                EmptyText="未检测到 HID 设备"
+                                AriaLabel="画板独立 HID 设备" />
+                    <button type="button"
+                            class="ls-icon-btn ls-icon-btn-sm"
+                            title="刷新 USB HID 设备列表"
+                            disabled="@isDedicatedOpen"
+                            @onclick="RefreshHidDevices">
+                        ↻
+                    </button>
                     <button type="button"
                             class="ls-btn-subtle @(isDedicatedOpen ? "ls-btn-danger" : "is-accent")"
                             disabled="@_isConnectingSource"
@@ -463,6 +502,8 @@
     private GnssSummarySnapshot _gnss = new();
     private TerminalSessionHub _activeHub = default!;
     private IReadOnlyList<LinkSelect<string>.SelectOption> _portOptions = [];
+    private IReadOnlyList<HidDeviceInfo> _hidDevices = [];
+    private IReadOnlyList<LinkSelect<string>.SelectOption> _hidOptions = [];
     private bool _isConnectingSource;
     private string? _sourceError;
     private bool _isEditing;
@@ -489,6 +530,7 @@
         _activeHub = SessionHub;
         _refreshThrottleTimer = new Timer(OnThrottleElapsed, null, Timeout.Infinite, Timeout.Infinite);
         RefreshSerialPorts();
+        RefreshHidDevices();
         BindActiveHub();
     }
 
@@ -511,7 +553,8 @@
 
     private void BindActiveHub()
     {
-        var targetHub = Workspace.Source.Mode == WorkspaceSourceMode.DedicatedSerial
+        var isDedicated = Workspace.Source.Mode != WorkspaceSourceMode.FollowTerminal;
+        var targetHub = isDedicated
             ? ChannelManager.GetOrCreateSession(Workspace.Id).Hub
             : SessionHub;
 
@@ -531,7 +574,7 @@
         _activeHub.ProtocolDataChanged += HandleDataChanged;
         _activeHub.ConnectionStateChanged += HandleDataChanged;
 
-        if (Workspace.Source.Mode == WorkspaceSourceMode.DedicatedSerial)
+        if (isDedicated)
         {
             ChannelManager.GetOrCreateSession(Workspace.Id).UpdateRules(Workspace.ProtocolRules);
         }
@@ -552,6 +595,21 @@
         }
     }
 
+    private void RefreshHidDevices()
+    {
+        _hidDevices = UsbHidDevice.GetAvailableDevices();
+        _hidOptions = _hidDevices
+            .Select(d => new LinkSelect<string>.SelectOption(d.DevicePath, d.DisplayName))
+            .ToArray();
+
+        if ((!Workspace.Source.Options.TryGetValue("hidPath", out var existing) || string.IsNullOrWhiteSpace(existing))
+            && _hidDevices.Count > 0)
+        {
+            Workspace.Source.Options["hidPath"] = _hidDevices[0].DevicePath;
+            Workspace.Source.Options["hidName"] = _hidDevices[0].DisplayName;
+        }
+    }
+
     private async Task SetSourceModeAsync(WorkspaceSourceMode mode)
     {
         if (Workspace.Source.Mode == mode)
@@ -565,9 +623,25 @@
         {
             RefreshSerialPorts();
         }
+        else if (mode == WorkspaceSourceMode.DedicatedHid)
+        {
+            RefreshHidDevices();
+        }
 
         BindActiveHub();
         await OnWorkspaceMutated.InvokeAsync();
+    }
+
+    private Task OnDedicatedHidChangedAsync(string devicePath)
+    {
+        Workspace.Source.Options["hidPath"] = devicePath;
+        var matched = _hidDevices.FirstOrDefault(d => string.Equals(d.DevicePath, devicePath, StringComparison.OrdinalIgnoreCase));
+        if (matched is not null)
+        {
+            Workspace.Source.Options["hidName"] = matched.DisplayName;
+        }
+        _sourceError = null;
+        return OnWorkspaceMutated.InvokeAsync();
     }
 
     private Task OnDedicatedPortChangedAsync(string portName)

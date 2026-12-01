@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private readonly WindowsDeviceChangeMonitor _deviceChangeMonitor;
     private readonly WorkbenchSettings _workbenchSettings;
     private readonly IAppsSettingsService _settingsService;
+    private readonly TerminalSessionHub _sessionHub;
     private readonly WorkspaceChannelManager _workspaceChannels;
 
     public MainWindow()
@@ -46,6 +47,7 @@ public partial class MainWindow : Window
         _presetWindowService = serviceProvider.GetRequiredService<IPresetWindowService>();
         _workbenchSettings = serviceProvider.GetRequiredService<WorkbenchSettings>();
         _settingsService = serviceProvider.GetRequiredService<IAppsSettingsService>();
+        _sessionHub = serviceProvider.GetRequiredService<TerminalSessionHub>();
         _workspaceChannels = serviceProvider.GetRequiredService<WorkspaceChannelManager>();
 
         // 必须在 InitializeComponent() 之前把 DI 容器放入窗口 Resources：
@@ -66,13 +68,14 @@ public partial class MainWindow : Window
         // 挂载 Win32 WM_DEVICECHANGE 监听，插拔 USB 串口自动刷新列表。
         _deviceChangeMonitor.Attach(this);
 
-        // 主窗口关闭时同步关闭独立子窗口、释放热插拔监听并断开所有画板独立数据源。
+        // 主窗口关闭时同步关闭独立子窗口、释放热插拔监听并主动断开主终端及所有画板设备句柄。
         Closed += (_, _) =>
         {
             _workbenchSettings.Changed -= HandleWorkbenchSettingsChanged;
             _filterWindowService.Close();
             _presetWindowService.Close();
             _deviceChangeMonitor.Dispose();
+            _ = _sessionHub.CloseActiveDeviceAsync();
             _ = _workspaceChannels.DisposeAsync();
         };
     }

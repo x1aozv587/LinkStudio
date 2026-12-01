@@ -36,6 +36,11 @@ namespace LinkStudio.Core.Models
         public SendConfig Send { get; set; } = new();
 
         /// <summary>
+        /// USB HID 设备配置（记住上次连接的设备码与自动重连偏好）。
+        /// </summary>
+        public HidConfig Hid { get; set; } = new();
+
+        /// <summary>
         /// 预设发送项集合。
         /// </summary>
         public List<SendPresetConfig> SendPreset { get; set; } = new();
@@ -155,6 +160,18 @@ namespace LinkStudio.Core.Models
         public bool AppendCr { get; set; }
         public bool AppendLf { get; set; }
         public bool EnterToSend { get; set; } = true;
+    }
+
+    /// <summary>
+    /// USB HID 设备持久化配置。
+    /// </summary>
+    public class HidConfig
+    {
+        public string LastDevicePath { get; set; } = string.Empty;
+        public string LastVidPid { get; set; } = string.Empty;
+        public string ReportIdHex { get; set; } = "00";
+        public bool TrimTrailingZeros { get; set; }
+        public bool AutoReconnect { get; set; } = true;
     }
 
     /// <summary>

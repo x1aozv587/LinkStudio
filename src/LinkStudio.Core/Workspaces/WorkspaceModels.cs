@@ -66,7 +66,8 @@ namespace LinkStudio.Core.Workspaces
     public enum WorkspaceSourceMode
     {
         FollowTerminal = 0,
-        DedicatedSerial = 1
+        DedicatedSerial = 1,
+        DedicatedHid = 2
     }
 
     /// <summary>
