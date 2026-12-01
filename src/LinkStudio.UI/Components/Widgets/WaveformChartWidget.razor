@@ -72,6 +72,16 @@
                                 AriaLabel="低通滤波系数" />
                 }
             </div>
+
+            @if (FilePicker.IsSupported)
+            {
+                <button type="button"
+                        class="ls-btn-subtle ls-wave-export-btn"
+                        disabled="@(PinnedKeys.Count == 0)"
+                        @onclick="ExportCsvAsync">
+                    @(_exportToast ?? "导出 CSV")
+                </button>
+            }
         </div>
 
         <!-- 已手动添加的通道胶囊（点击开关曲线，点 × 移除） -->
@@ -357,8 +367,14 @@
     [Inject]
     private IJSRuntime JS { get; set; } = default!;
 
+    [Inject]
+    private IFilePickerService FilePicker { get; set; } = default!;
+
     [Parameter]
     public IReadOnlyList<NumericSeriesSnapshot> AllSeries { get; set; } = [];
+
+    [Parameter]
+    public TerminalSessionHub? ActiveHub { get; set; }
 
     [Parameter]
     public IReadOnlyList<LiveFieldState> AllFields { get; set; } = [];
@@ -426,6 +442,7 @@
     private IJSObjectReference? _hoverHandle;
     private DotNetObjectReference<WaveformChartWidget>? _dotNetRef;
     private bool _handlersAttached;
+    private string? _exportToast;
     private bool _disposed;
 
     private bool IsZoomedOrPanned => ViewStart > 0.005 || ViewEnd < 0.995;
@@ -926,6 +943,117 @@
 
         _navHandle = null;
         _hoverHandle = null;
+    }
+
+    private async Task ExportCsvAsync()
+    {
+        var visibleKeys = PinnedKeys
+            .Where(k => !HiddenKeys.Contains(k))
+            .ToList();
+
+        var activeSeries = ActiveHub is not null
+            ? ActiveHub.GetNumericSeriesSnapshot(visibleKeys, maxTail: 0)
+                .Where(s => s.Samples.Count > 0)
+                .ToList()
+            : visibleKeys
+                .Select(FindSeries)
+                .Where(s => s is not null && s.Samples.Count > 0)
+                .Cast<NumericSeriesSnapshot>()
+                .ToList();
+
+        if (activeSeries.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var defaultName = $"waveform_{DateTime.Now:yyyyMMdd_HHmmss}.csv";
+            var targetPath = await FilePicker.PickSaveFileAsync(
+                "导出波形采样数据为 CSV",
+                "CSV 文件 (*.csv)|*.csv|所有文件 (*.*)|*.*",
+                defaultName);
+            if (string.IsNullOrWhiteSpace(targetPath))
+            {
+                return;
+            }
+
+            var timestamps = new SortedSet<long>();
+            var channelMaps = new List<(string Header, Dictionary<long, double> Map)>(activeSeries.Count * 2);
+
+            foreach (var series in activeSeries)
+            {
+                var rawMap = new Dictionary<long, double>(series.Samples.Count);
+                for (var i = 0; i < series.Samples.Count; i++)
+                {
+                    var sample = series.Samples[i];
+                    timestamps.Add(sample.TimestampMs);
+                    rawMap[sample.TimestampMs] = sample.Value;
+                }
+
+                var header = string.IsNullOrEmpty(series.Unit)
+                    ? series.Key
+                    : $"{series.Key} ({series.Unit})";
+                channelMaps.Add((header, rawMap));
+
+                if (_filterKind != SignalFilterKind.None)
+                {
+                    var rawVals = new double[series.Samples.Count];
+                    for (var i = 0; i < series.Samples.Count; i++)
+                    {
+                        rawVals[i] = series.Samples[i].Value;
+                    }
+
+                    var filteredVals = SignalProcessor.Apply(rawVals, _filterKind, _filterWindow, _filterAlpha);
+                    var filteredMap = new Dictionary<long, double>(series.Samples.Count);
+                    for (var i = 0; i < series.Samples.Count && i < filteredVals.Length; i++)
+                    {
+                        filteredMap[series.Samples[i].TimestampMs] = filteredVals[i];
+                    }
+
+                    channelMaps.Add(($"{series.Key}_filtered", filteredMap));
+                }
+            }
+
+            var sb = new StringBuilder(timestamps.Count * 48);
+            sb.Append("时间,时间戳(ms)");
+            foreach (var (header, _) in channelMaps)
+            {
+                sb.Append(',');
+                sb.Append(header.Contains(',') ? "\"" + header.Replace("\"", "\"\"") + "\"" : header);
+            }
+            sb.AppendLine();
+
+            foreach (var ts in timestamps)
+            {
+                sb.Append(DateTimeOffset.FromUnixTimeMilliseconds(ts).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff"));
+                sb.Append(',');
+                sb.Append(ts.ToString(CultureInfo.InvariantCulture));
+                foreach (var (_, map) in channelMaps)
+                {
+                    sb.Append(',');
+                    if (map.TryGetValue(ts, out var val))
+                    {
+                        sb.Append(val.ToString("G", CultureInfo.InvariantCulture));
+                    }
+                }
+                sb.AppendLine();
+            }
+
+            await File.WriteAllTextAsync(targetPath, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+            _exportToast = "已导出 ✓";
+            StateHasChanged();
+            await Task.Delay(1600);
+            if (!_disposed)
+            {
+                _exportToast = null;
+                StateHasChanged();
+            }
+        }
+        catch (Exception error)
+        {
+            Serilog.Log.Warning(error, "导出波形 CSV 失败");
+        }
     }
 
     public async ValueTask DisposeAsync()

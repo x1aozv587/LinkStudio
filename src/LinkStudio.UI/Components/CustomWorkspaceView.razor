@@ -245,6 +245,7 @@
                                 case WidgetKind.Waveform:
                                     var state = GetOrCreateWaveState(widget.Id);
                                     <WaveformChartWidget AllSeries="_allSeries"
+                                                         ActiveHub="_activeHub"
                                                          AllFields="_fields"
                                                          PinnedKeys="widget.BoundFields"
                                                          HiddenKeys="state.HiddenKeys"
@@ -385,6 +386,7 @@
                                 case WidgetKind.LogTable:
                                     <LogTableWidget Config="widget"
                                                     Frames="_logFrames"
+                                                    ActiveHub="_activeHub"
                                                     IsEditing="_isEditing"
                                                     OnConfigChanged="OnWorkspaceMutated"
                                                     OnOpenProtocolRules="() => _isProtoDrawerOpen = true" />
@@ -437,6 +439,9 @@
 
     [Inject]
     private IFilePickerService FilePicker { get; set; } = default!;
+
+    [Inject]
+    private WorkbenchSettings Settings { get; set; } = default!;
 
     [Inject]
     private IJSRuntime JS { get; set; } = default!;
@@ -710,9 +715,10 @@
 
     private void ReloadSnapshots()
     {
+        var logDisplayLimit = Math.Max(50, Settings.Serial.MaxDisplayLines);
         _allSeries = _activeHub.GetNumericSeriesSnapshot();
         _fields = _activeHub.GetLiveFieldsSnapshot();
-        _logFrames = _activeHub.GetStructuredLogFramesSnapshot();
+        _logFrames = _activeHub.GetStructuredLogFramesSnapshot(maxTail: logDisplayLimit);
         _gnss = _activeHub.GetGnssSnapshot();
     }
 
