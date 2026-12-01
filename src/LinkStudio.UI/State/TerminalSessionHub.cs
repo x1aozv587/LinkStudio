@@ -419,6 +419,24 @@ namespace LinkStudio.UI.State
             ConnectionStateChanged?.Invoke();
         }
 
+        public async Task CloseActiveDeviceAsync()
+        {
+            var device = _activeDevice;
+            _activeDevice = null;
+            if (device is not null)
+            {
+                try
+                {
+                    await device.CloseAsync();
+                    await device.DisposeAsync();
+                }
+                catch (Exception error)
+                {
+                    Serilog.Log.Warning(error, "退出时关闭活跃设备失败: {DeviceName}", device.Name);
+                }
+            }
+        }
+
         public Task SendBytesAsync(ReadOnlyMemory<byte> payload, CancellationToken ct = default)
         {
             var device = _activeDevice;

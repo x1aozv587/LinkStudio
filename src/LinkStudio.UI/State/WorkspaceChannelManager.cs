@@ -1,5 +1,7 @@
+using System.Globalization;
 using LinkStudio.Core.Bus;
 using LinkStudio.Core.Devices;
+using LinkStudio.Core.Devices.Hid;
 using LinkStudio.Core.Devices.Serial;
 using LinkStudio.Core.Protocols;
 using LinkStudio.Core.Protocols.Custom;
@@ -74,6 +76,10 @@ namespace LinkStudio.UI.State
                 {
                     serial.Faulted += HandleDeviceFaulted;
                 }
+                else if (device is UsbHidDevice hid)
+                {
+                    hid.Faulted += HandleDeviceFaulted;
+                }
 
                 var rxSub = bus.Subscribe(new RawDataSubscriptionOptions(device.Id), (packet, _) =>
                 {
@@ -136,6 +142,10 @@ namespace LinkStudio.UI.State
                     {
                         faultSerial.Faulted -= HandleDeviceFaulted;
                     }
+                    else if (device is UsbHidDevice faultHid)
+                    {
+                        faultHid.Faulted -= HandleDeviceFaulted;
+                    }
                     await device.DisposeAsync();
                     await bus.DisposeAsync();
                     throw;
@@ -181,8 +191,37 @@ namespace LinkStudio.UI.State
             return config.Mode switch
             {
                 WorkspaceSourceMode.DedicatedSerial => CreateSerialDevice(config, bus),
+                WorkspaceSourceMode.DedicatedHid => CreateHidDevice(config, bus),
                 _ => throw new InvalidOperationException("当前数据源模式无需建立独立设备连接。")
             };
+        }
+
+        private static UsbHidDevice CreateHidDevice(WorkspaceDataSourceConfig config, RawDataBus bus)
+        {
+            if (!config.Options.TryGetValue("hidPath", out var devicePath) || string.IsNullOrWhiteSpace(devicePath))
+            {
+                throw new InvalidOperationException("请先选择一个可用的 USB HID 设备。");
+            }
+
+            byte reportId = 0x00;
+            if (config.Options.TryGetValue("hidReportId", out var reportIdHex) && !string.IsNullOrWhiteSpace(reportIdHex))
+            {
+                byte.TryParse(reportIdHex.Trim().Replace("0x", string.Empty, StringComparison.OrdinalIgnoreCase), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out reportId);
+            }
+
+            var trimZeros = config.Options.TryGetValue("hidTrimZeros", out var trimVal)
+                && string.Equals(trimVal, "true", StringComparison.OrdinalIgnoreCase);
+
+            var displayName = config.Options.TryGetValue("hidName", out var label) ? label : string.Empty;
+
+            return new UsbHidDevice(bus, new HidDeviceConfig
+            {
+                DevicePath = devicePath,
+                DisplayName = displayName,
+                ReportId = reportId,
+                StripLeadingReportId = true,
+                TrimTrailingZeros = trimZeros
+            });
         }
 
         private SerialPortDevice CreateSerialDevice(WorkspaceDataSourceConfig config, RawDataBus bus)
@@ -235,6 +274,10 @@ namespace LinkStudio.UI.State
                 if (_device is SerialPortDevice serial)
                 {
                     serial.Faulted -= HandleDeviceFaulted;
+                }
+                else if (_device is UsbHidDevice hid)
+                {
+                    hid.Faulted -= HandleDeviceFaulted;
                 }
 
                 try
