@@ -78,6 +78,158 @@
     --ls-scroll-thumb-hover: #B8AD99;
 }
 
+.ls-app-shell[data-theme="sage"] {
+    color-scheme: light;
+    --ls-bg-canvas: #EEF4EF;
+    --ls-bg-surface: #F7FBF8;
+    --ls-bg-statusbar: #DCE8DF;
+    --ls-bg-elevated: #E4EFE6;
+    --ls-bg-hover: #DAE8DD;
+    --ls-bg-input: #FCFEFC;
+    --ls-border: #D1E0D4;
+    --ls-border-strong: #B7CCB9;
+
+    --ls-text-primary: #1E2E24;
+    --ls-text-secondary: #486051;
+    --ls-text-muted: #7C9485;
+
+    --ls-accent: #1F7A54;
+    --ls-accent-fg: #FFFFFF;
+    --ls-accent-soft: rgba(31, 122, 84, 0.12);
+    --ls-accent-ring: rgba(31, 122, 84, 0.24);
+
+    --ls-rx: #15803D;
+    --ls-rx-soft: rgba(21, 128, 61, 0.12);
+    --ls-tx: #0F766E;
+    --ls-tx-soft: rgba(15, 118, 110, 0.12);
+    --ls-tx-body: #115E59;
+    --ls-danger: #C53A3A;
+    --ls-danger-soft: rgba(197, 58, 58, 0.11);
+    --ls-danger-text: #A52A2A;
+    --ls-warn: #A16207;
+    --ls-warn-soft: rgba(202, 138, 4, 0.14);
+
+    --ls-row-hover: rgba(30, 46, 36, 0.04);
+    --ls-shadow-sm: 0 1px 2px rgba(30, 46, 36, 0.06);
+    --ls-shadow-md: 0 6px 18px rgba(30, 46, 36, 0.10);
+    --ls-scroll-thumb: #BDD0C1;
+    --ls-scroll-thumb-hover: #9EB8A4;
+}
+
+.ls-app-shell[data-theme="mist"] {
+    color-scheme: light;
+    --ls-bg-canvas: #EFF4F9;
+    --ls-bg-surface: #F8FBFD;
+    --ls-bg-statusbar: #DFEAf4;
+    --ls-bg-elevated: #E6EFF7;
+    --ls-bg-hover: #DCE8F2;
+    --ls-bg-input: #FFFFFF;
+    --ls-border: #D4E1EC;
+    --ls-border-strong: #BACCDF;
+
+    --ls-text-primary: #1B2A3A;
+    --ls-text-secondary: #4D6278;
+    --ls-text-muted: #8296AA;
+
+    --ls-accent: #0284C7;
+    --ls-accent-fg: #FFFFFF;
+    --ls-accent-soft: rgba(2, 132, 199, 0.11);
+    --ls-accent-ring: rgba(2, 132, 199, 0.24);
+
+    --ls-rx: #0D9488;
+    --ls-rx-soft: rgba(13, 148, 136, 0.12);
+    --ls-tx: #2563EB;
+    --ls-tx-soft: rgba(37, 99, 235, 0.11);
+    --ls-tx-body: #1D4ED8;
+    --ls-danger: #DC2626;
+    --ls-danger-soft: rgba(220, 38, 38, 0.10);
+    --ls-danger-text: #B91C1C;
+    --ls-warn: #B45309;
+    --ls-warn-soft: rgba(217, 119, 6, 0.12);
+
+    --ls-row-hover: rgba(27, 42, 58, 0.035);
+    --ls-shadow-sm: 0 1px 2px rgba(27, 42, 58, 0.05);
+    --ls-shadow-md: 0 6px 18px rgba(27, 42, 58, 0.10);
+    --ls-scroll-thumb: #C1D2E2;
+    --ls-scroll-thumb-hover: #9FB7CE;
+}
+
+.ls-app-shell[data-theme="sepia"] {
+    color-scheme: light;
+    --ls-bg-canvas: #F1EADC;
+    --ls-bg-surface: #F7F2E7;
+    --ls-bg-statusbar: #E3D8C5;
+    --ls-bg-elevated: #EAE1D0;
+    --ls-bg-hover: #E1D6C2;
+    --ls-bg-input: #FAF6EE;
+    --ls-border: #DDD1BC;
+    --ls-border-strong: #C9B99F;
+
+    --ls-text-primary: #342B22;
+    --ls-text-secondary: #685A4B;
+    --ls-text-muted: #988977;
+
+    --ls-accent: #B45309;
+    --ls-accent-fg: #FFFFFF;
+    --ls-accent-soft: rgba(180, 83, 9, 0.12);
+    --ls-accent-ring: rgba(180, 83, 9, 0.24);
+
+    --ls-rx: #3F7A4D;
+    --ls-rx-soft: rgba(63, 122, 77, 0.13);
+    --ls-tx: #2C6B7F;
+    --ls-tx-soft: rgba(44, 107, 127, 0.12);
+    --ls-tx-body: #215465;
+    --ls-danger: #B93838;
+    --ls-danger-soft: rgba(185, 56, 56, 0.12);
+    --ls-danger-text: #992626;
+    --ls-warn: #9A5B0A;
+    --ls-warn-soft: rgba(180, 110, 16, 0.15);
+
+    --ls-row-hover: rgba(52, 43, 34, 0.045);
+    --ls-shadow-sm: 0 1px 2px rgba(52, 43, 34, 0.07);
+    --ls-shadow-md: 0 6px 18px rgba(52, 43, 34, 0.12);
+    --ls-scroll-thumb: #CCBEA6;
+    --ls-scroll-thumb-hover: #B3A287;
+}
+
+.ls-app-shell[data-theme="forest"] {
+    color-scheme: dark;
+    --ls-bg-canvas: #22282B;
+    --ls-bg-surface: #2A3236;
+    --ls-bg-statusbar: #313B40;
+    --ls-bg-elevated: #333D42;
+    --ls-bg-hover: #3C484E;
+    --ls-bg-input: #1E2427;
+    --ls-border: #3A454B;
+    --ls-border-strong: #4B5961;
+
+    --ls-text-primary: #DCE5E0;
+    --ls-text-secondary: #9EAEA6;
+    --ls-text-muted: #708078;
+
+    --ls-accent: #68B89A;
+    --ls-accent-fg: #10201A;
+    --ls-accent-soft: rgba(104, 184, 154, 0.16);
+    --ls-accent-ring: rgba(104, 184, 154, 0.28);
+
+    --ls-rx: #7BC99F;
+    --ls-rx-soft: rgba(123, 201, 159, 0.15);
+    --ls-tx: #7DC4D9;
+    --ls-tx-soft: rgba(125, 196, 217, 0.15);
+    --ls-tx-body: #B3E2EF;
+    --ls-danger: #E67E80;
+    --ls-danger-soft: rgba(230, 126, 128, 0.16);
+    --ls-danger-text: #F8C4C5;
+    --ls-warn: #DBBC7F;
+    --ls-warn-soft: rgba(219, 188, 127, 0.16);
+
+    --ls-row-hover: rgba(255, 255, 255, 0.035);
+    --ls-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24);
+    --ls-shadow-md: 0 8px 22px rgba(0, 0, 0, 0.34);
+    --ls-scroll-thumb: #46545B;
+    --ls-scroll-thumb-hover: #5A6B74;
+}
+
 .ls-app-shell[data-theme="slate"] {
     color-scheme: dark;
     --ls-bg-canvas: #161A22;
@@ -4646,6 +4798,24 @@ input[type="number"] {
 .ls-crc-card-dec {
     font-size: 11px;
     color: var(--ls-text-muted);
+}
+
+.ls-rail-ws-icon-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.ls-rail-ws-live-dot {
+    position: absolute;
+    top: -2px;
+    right: -3px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ls-rx);
+    box-shadow: 0 0 0 1.5px var(--ls-bg-surface);
 }
 
 .ls-wave-export-btn {
