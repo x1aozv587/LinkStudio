@@ -18,6 +18,7 @@ builder.Services.AddSingleton<IAppsSettingsService>(_ => new AppsSettingsService
 builder.Services.AddSingleton<IWorkspaceStore>(_ => new JsonWorkspaceStore());
 builder.Services.AddSingleton<WorkbenchSettings>();
 builder.Services.AddSingleton<TerminalSessionHub>();
+builder.Services.AddSingleton<WorkspaceChannelManager>();
 
 var app = builder.Build();
 

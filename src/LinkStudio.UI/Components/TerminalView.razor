@@ -313,7 +313,6 @@
                     <div @key="entry.EntryId"
                          class="ls-log-row @GetRowCssClass(entry) @(ReferenceEquals(_copiedEntry, entry) ? "is-copied" : string.Empty) @(_jumpTargetEntryId == entry.EntryId ? "is-jump-target" : string.Empty)"
                          data-entry-id="@entry.EntryId"
-                         title="双击复制整条内容"
                          @ondblclick="() => CopyEntryAsync(entry)">
                         @if (Settings.Serial.ShowTimestamp)
                         {

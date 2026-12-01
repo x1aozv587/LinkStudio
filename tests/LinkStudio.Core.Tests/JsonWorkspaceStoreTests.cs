@@ -87,6 +87,29 @@ namespace LinkStudio.Core.Tests
             Assert.Null(store.TryDeserialize("invalid-json"));
         }
 
+        [Fact]
+        public async Task SaveAndLoad_PreservesDedicatedSourceAndCommandDeckConfig()
+        {
+            using var store = new JsonWorkspaceStore(_tempDir);
+            var doc = WorkspaceDocument.CreateBlank("双串口闭环测试");
+            doc.Source.Mode = WorkspaceSourceMode.DedicatedSerial;
+            doc.Source.PortName = "COM7";
+            doc.Source.BaudRate = 460800;
+            doc.Source.Options["host"] = "127.0.0.1";
+            doc.Widgets.Add(WidgetConfig.CreateDefault(WidgetKind.CommandDeck));
+
+            await store.SaveAsync(doc);
+            var loaded = Assert.Single(await store.LoadAllAsync());
+
+            Assert.Equal(WorkspaceSourceMode.DedicatedSerial, loaded.Source.Mode);
+            Assert.Equal("COM7", loaded.Source.PortName);
+            Assert.Equal(460800, loaded.Source.BaudRate);
+            Assert.Equal("127.0.0.1", loaded.Source.Options["host"]);
+            var deck = Assert.Single(loaded.Widgets);
+            Assert.Equal(WidgetKind.CommandDeck, deck.Type);
+            Assert.Equal(3, deck.CommandButtons.Count);
+        }
+
         public void Dispose()
         {
             if (Directory.Exists(_tempDir))

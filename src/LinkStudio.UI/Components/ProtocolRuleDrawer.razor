@@ -755,6 +755,9 @@
     private TerminalSessionHub SessionHub { get; set; } = default!;
 
     [Parameter]
+    public TerminalSessionHub? ActiveHub { get; set; }
+
+    [Parameter]
     public bool IsOpen { get; set; }
 
     [Parameter]
@@ -1172,7 +1175,8 @@
 
     private IReadOnlyList<string> GetRecentTerminalSamples(CustomProtocolKind kind)
     {
-        var entries = SessionHub.GetEntriesSnapshot();
+        var hub = ActiveHub ?? SessionHub;
+        var entries = hub.GetEntriesSnapshot();
         var mode = kind == CustomProtocolKind.BinaryFrame
             ? TerminalDisplayMode.Hex
             : TerminalDisplayMode.Utf8;

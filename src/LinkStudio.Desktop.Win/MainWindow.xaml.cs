@@ -34,6 +34,7 @@ public partial class MainWindow : Window
         serviceCollection.AddSingleton<IWorkspaceStore>(_ => new JsonWorkspaceStore());
         serviceCollection.AddSingleton<WorkbenchSettings>();
         serviceCollection.AddSingleton<TerminalSessionHub>();
+        serviceCollection.AddSingleton<WorkspaceChannelManager>();
 
         var serviceProvider = serviceCollection.BuildServiceProvider();
         _filterWindowService = serviceProvider.GetRequiredService<IFilterWindowService>();
@@ -49,12 +50,14 @@ public partial class MainWindow : Window
         // 挂载 Win32 WM_DEVICECHANGE 监听，插拔 USB 串口自动刷新列表。
         _deviceChangeMonitor.Attach(this);
 
-        // 主窗口关闭时同步关闭独立子窗口并释放热插拔监听。
+        // 主窗口关闭时同步关闭独立子窗口、释放热插拔监听并断开所有画板独立数据源。
+        var workspaceChannels = serviceProvider.GetRequiredService<WorkspaceChannelManager>();
         Closed += (_, _) =>
         {
             _filterWindowService.Close();
             _presetWindowService.Close();
             _deviceChangeMonitor.Dispose();
+            _ = workspaceChannels.DisposeAsync();
         };
     }
 }
