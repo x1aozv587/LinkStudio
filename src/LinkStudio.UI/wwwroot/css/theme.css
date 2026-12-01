@@ -4800,6 +4800,80 @@ input[type="number"] {
     color: var(--ls-text-muted);
 }
 
+.ls-terminal-toast {
+    position: fixed;
+    top: 48px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 95;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 14px;
+    border-radius: 999px;
+    background: var(--ls-bg-surface);
+    color: var(--ls-text-primary);
+    border: 1px solid var(--ls-rx);
+    box-shadow: var(--ls-shadow-md);
+    font-size: 12px;
+    font-weight: 600;
+    pointer-events: none;
+    animation: ls-toast-rise 0.18s ease forwards;
+}
+
+.ls-terminal-toast-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--ls-rx-soft);
+    color: var(--ls-rx);
+    font-size: 11px;
+    font-weight: 800;
+}
+
+.ls-hid-select {
+    min-width: 210px;
+    max-width: 290px;
+}
+
+.ls-ws-hid-select {
+    min-width: 170px;
+    max-width: 250px;
+    height: 28px;
+}
+
+.ls-hid-select .ls-select-menu,
+.ls-ws-hid-select .ls-select-menu {
+    min-width: 340px;
+    max-width: 480px;
+    width: max-content;
+}
+
+.ls-hid-select .ls-select-option,
+.ls-ws-hid-select .ls-select-option {
+    justify-content: space-between;
+    text-align: left;
+    white-space: nowrap;
+    gap: 10px;
+}
+
+.ls-hid-opts {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.ls-hid-id-input {
+    width: 44px;
+    height: 28px;
+    padding: 0 6px;
+    text-align: center;
+    font-size: 12px;
+}
+
 .ls-send-box {
     position: relative;
 }

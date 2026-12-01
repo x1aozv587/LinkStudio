@@ -82,6 +82,13 @@ namespace LinkStudio.UI.State
         public string SerialLogDirectory { get; set; } =
             Path.Combine(AppContext.BaseDirectory, "logs", "serial");
         public string SerialLogFormat { get; set; } = ".log";
+
+        // USB HID 记住上次设备与自动重连设置
+        public string LastHidDevicePath { get; set; } = string.Empty;
+        public string LastHidVidPid { get; set; } = string.Empty;
+        public string HidReportIdHex { get; set; } = "00";
+        public bool HidTrimTrailingZeros { get; set; }
+        public bool HidAutoReconnect { get; set; } = true;
     }
 
     /// <summary>
@@ -200,6 +207,15 @@ namespace LinkStudio.UI.State
             Serial.AppendLf = source.Send.AppendLf;
             Serial.EnterToSend = source.Send.EnterToSend;
 
+            if (source.Hid is not null)
+            {
+                Serial.LastHidDevicePath = source.Hid.LastDevicePath ?? string.Empty;
+                Serial.LastHidVidPid = source.Hid.LastVidPid ?? string.Empty;
+                Serial.HidReportIdHex = string.IsNullOrWhiteSpace(source.Hid.ReportIdHex) ? "00" : source.Hid.ReportIdHex;
+                Serial.HidTrimTrailingZeros = source.Hid.TrimTrailingZeros;
+                Serial.HidAutoReconnect = source.Hid.AutoReconnect;
+            }
+
             SendPresets = source.SendPreset is { Count: > 0 }
                 ? source.SendPreset
                 : AppsSettings.CreateDefault().SendPreset;
@@ -250,6 +266,14 @@ namespace LinkStudio.UI.State
                     AppendCr = Serial.AppendCr,
                     AppendLf = Serial.AppendLf,
                     EnterToSend = Serial.EnterToSend
+                },
+                Hid = new HidConfig
+                {
+                    LastDevicePath = Serial.LastHidDevicePath,
+                    LastVidPid = Serial.LastHidVidPid,
+                    ReportIdHex = Serial.HidReportIdHex,
+                    TrimTrailingZeros = Serial.HidTrimTrailingZeros,
+                    AutoReconnect = Serial.HidAutoReconnect
                 },
                 SendPreset = SendPresets
             };
