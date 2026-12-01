@@ -47,6 +47,9 @@ internal sealed class UnsupportedFilePickerService : IFilePickerService
 
     public Task<string?> PickFileAsync(string title, string filter, string? initialDirectory = null) =>
         Task.FromResult<string?>(null);
+
+    public Task<string?> PickSaveFileAsync(string title, string filter, string defaultFileName, string? initialDirectory = null) =>
+        Task.FromResult<string?>(null);
 }
 
 /// <summary>
