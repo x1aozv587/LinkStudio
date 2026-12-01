@@ -30,7 +30,7 @@
             <section class="ls-settings-section" data-settings-section="appearance">
                 <div class="ls-section-head">
                     <h3>外观与主题</h3>
-                    <p>提供亮色、暖纸护眼与柔和暗色共 4 套主题，点击卡片立即切换。</p>
+                    <p>提供亮色、清淡护眼与柔和暗色共 8 套主题，点击卡片立即切换并同步窗口标题栏配色。</p>
                 </div>
 
                 <div class="ls-theme-grid">
@@ -124,10 +124,14 @@
 
     private static readonly ThemeCardInfo[] _themes =
     [
-        new(AppTheme.Light, "晴空浅白", "清爽通透，现代桌面风", "#F6F8FB", "#FFFFFF", "#DDE3EC", "#2563EB", "#1E293B", "#059669"),
-        new(AppTheme.WarmPaper, "柔雾暖纸", "低蓝光米白，久看不刺眼", "#F6F3EC", "#FBF9F5", "#E4DDD0", "#C26D2D", "#2E2A25", "#2F7D57"),
-        new(AppTheme.SlateDark, "暮色石板", "柔和灰蓝暗色，克制耐看", "#181C24", "#202632", "#313A4B", "#60A5FA", "#E2E8F0", "#34D399"),
-        new(AppTheme.Midnight, "深邃极夜", "高对比深黑，夜间专注", "#0B0E14", "#121721", "#222C3C", "#38BDF8", "#E6EDF3", "#34D399")
+        new(AppTheme.Light, "晴空浅白", "清爽通透，现代桌面风", "#F8FAFC", "#FFFFFF", "#DDE3EC", "#2563EB", "#1E293B", "#059669"),
+        new(AppTheme.WarmPaper, "柔雾暖纸", "低蓝光米白，柔和耐看", "#F7F3EA", "#FBF9F4", "#E4DDD0", "#C26D2D", "#2E2A25", "#2F7D57"),
+        new(AppTheme.SageEye, "豆沙护眼绿", "经典浅青绿，久看日志不累", "#EEF4EF", "#F7FBF8", "#D1E0D4", "#1F7A54", "#1E2E24", "#15803D"),
+        new(AppTheme.MistBlue, "晴空薄雾", "清淡冰川雾蓝，通透不刺白", "#EFF4F9", "#F8FBFD", "#D4E1EC", "#0284C7", "#1B2A3A", "#0D9488"),
+        new(AppTheme.SepiaPaper, "阅读纸感", "深暖护眼纸色，强效柔光", "#F1EADC", "#F7F2E7", "#DDD1BC", "#B45309", "#342B22", "#3F7A4D"),
+        new(AppTheme.ForestDark, "森暗护眼", "低对比柔炭绿暗，夜间舒适", "#22282B", "#2A3236", "#3A454B", "#68B89A", "#DCE5E0", "#7BC99F"),
+        new(AppTheme.SlateDark, "暮色石板", "柔和灰蓝暗色，克制耐看", "#161A22", "#202632", "#2D3647", "#60A5FA", "#E2E8F0", "#34D399"),
+        new(AppTheme.Midnight, "深邃极夜", "高对比深黑，夜间专注", "#090C11", "#121721", "#1E2736", "#38BDF8", "#E6EDF3", "#34D399")
     ];
 
     [Parameter, EditorRequired]
