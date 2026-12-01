@@ -7,7 +7,13 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <RootNamespace>LinkStudio.Desktop.Win</RootNamespace>
+    <AssemblyName>LinkStudio</AssemblyName>
+    <ApplicationIcon>Assets\linkstudio.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="Assets\linkstudio.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Wpf" Version="8.0.100" />
@@ -29,8 +35,7 @@
   <!-- 防止引用的 net8.0 类库在 win-x64 独立发布时用 35KB 跨平台占位 DLL 覆盖 runtimes/win 下的真实 Windows 串口实现 -->
   <Target Name="FixWindowsSerialPortPublishAsset" AfterTargets="ComputeFilesToPublish" Condition="'$(RuntimeIdentifier)' != ''">
     <ItemGroup>
-      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
-                             Condition="'%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'System.IO.Ports.dll' AND !$([System.String]::Copy('%(ResolvedFileToPublish.Identity)').Contains('runtimes\win'))" />
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'System.IO.Ports.dll' AND !$([System.String]::Copy('%(ResolvedFileToPublish.Identity)').Contains('runtimes\win'))" />
     </ItemGroup>
   </Target>
 
