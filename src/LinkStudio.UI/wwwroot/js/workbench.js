@@ -166,7 +166,33 @@ export function attachSendTextareaKeyHandler(textarea, dotNetRef) {
     }
 
     const onKeyDown = (e) => {
-        if (e.isComposing || e.key !== "Enter") {
+        if (e.isComposing) {
+            return;
+        }
+
+        // Shell 式发送历史导航：仅在光标位于首行（↑）或末行（↓）且无选区时触发，不干扰多行编辑。
+        if (!e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey
+            && (e.key === "ArrowUp" || e.key === "ArrowDown")
+            && textarea.selectionStart === textarea.selectionEnd) {
+            const val = textarea.value ?? "";
+            const pos = textarea.selectionStart ?? 0;
+            const onFirstLine = val.lastIndexOf("\n", Math.max(0, pos - 1)) === -1;
+            const onLastLine = val.indexOf("\n", pos) === -1;
+
+            if (e.key === "ArrowUp" && onFirstLine) {
+                e.preventDefault();
+                dotNetRef.invokeMethodAsync("OnSendHistoryNavigate", -1);
+                return;
+            }
+
+            if (e.key === "ArrowDown" && onLastLine) {
+                e.preventDefault();
+                dotNetRef.invokeMethodAsync("OnSendHistoryNavigate", 1);
+                return;
+            }
+        }
+
+        if (e.key !== "Enter") {
             return;
         }
 
@@ -189,6 +215,16 @@ export function attachSendTextareaKeyHandler(textarea, dotNetRef) {
             textarea.removeEventListener("keydown", onKeyDown);
         }
     };
+}
+
+export function moveCursorToEnd(textarea) {
+    if (!textarea) {
+        return;
+    }
+
+    const len = (textarea.value ?? "").length;
+    textarea.focus();
+    textarea.setSelectionRange(len, len);
 }
 
 export function attachSettingsScrollSpy(container, dotNetRef) {
@@ -895,3 +931,121 @@ export function attachTableColumnResize(container, dotNetRef) {
         }
     };
 }
+
+// 全局现代主题化 Tooltip：自动接管所有原生 title 属性，彻底屏蔽浏览器丑陋原生提示框，
+// 并跟随当前 8 套主题配色、圆角阴影与屏幕边缘自动防裁切。
+function installGlobalTooltips() {
+    if (typeof window === "undefined" || window.__lsTooltipsInstalled) {
+        return;
+    }
+    window.__lsTooltipsInstalled = true;
+
+    let tipEl = null;
+    let currentHost = null;
+    let showTimer = 0;
+
+    const ensureTipEl = () => {
+        if (tipEl && tipEl.isConnected) {
+            return tipEl;
+        }
+
+        const container = document.querySelector(".ls-app-shell") || document.body;
+        tipEl = document.createElement("div");
+        tipEl.className = "ls-global-tooltip";
+        tipEl.setAttribute("role", "tooltip");
+        container.appendChild(tipEl);
+        return tipEl;
+    };
+
+    const hideTip = () => {
+        if (showTimer) {
+            window.clearTimeout(showTimer);
+            showTimer = 0;
+        }
+        currentHost = null;
+        if (tipEl) {
+            tipEl.classList.remove("is-visible");
+        }
+    };
+
+    const positionAndShow = (target, text) => {
+        const el = ensureTipEl();
+        el.textContent = text;
+        el.classList.remove("is-visible");
+        el.style.left = "-9999px";
+        el.style.top = "-9999px";
+
+        const rect = target.getBoundingClientRect();
+        const tipRect = el.getBoundingClientRect();
+        const margin = 8;
+
+        // 默认显示在目标上方，若上方空间不足则自动翻到下方。
+        let top = rect.top - tipRect.height - margin;
+        if (top < 6) {
+            top = rect.bottom + margin;
+        }
+        if (top + tipRect.height > window.innerHeight - 6) {
+            top = Math.max(6, window.innerHeight - tipRect.height - 6);
+        }
+
+        let left = rect.left + (rect.width - tipRect.width) / 2;
+        left = Math.max(8, Math.min(window.innerWidth - tipRect.width - 8, left));
+
+        el.style.left = `${Math.round(left)}px`;
+        el.style.top = `${Math.round(top)}px`;
+        el.classList.add("is-visible");
+    };
+
+    document.addEventListener("mouseover", (e) => {
+        const el = e.target instanceof Element ? e.target.closest("[title], [data-ls-tip]") : null;
+        if (!el) {
+            if (currentHost) {
+                hideTip();
+            }
+            return;
+        }
+
+        // 若 Blazor 动态更新了 title，同步刷新到 data-ls-tip 并移除原生 title 阻止系统弹窗。
+        const nativeTitle = el.getAttribute("title");
+        if (nativeTitle) {
+            el.setAttribute("data-ls-tip", nativeTitle);
+            el.removeAttribute("title");
+        }
+
+        const text = el.getAttribute("data-ls-tip")?.trim();
+        if (!text) {
+            hideTip();
+            return;
+        }
+
+        if (currentHost === el) {
+            return;
+        }
+
+        hideTip();
+        currentHost = el;
+        showTimer = window.setTimeout(() => {
+            if (currentHost === el && el.isConnected) {
+                positionAndShow(el, text);
+            }
+        }, 260);
+    }, true);
+
+    document.addEventListener("mouseout", (e) => {
+        if (!currentHost) {
+            return;
+        }
+
+        const related = e.relatedTarget instanceof Element ? e.relatedTarget : null;
+        if (!related || !currentHost.contains(related)) {
+            hideTip();
+        }
+    }, true);
+
+    window.addEventListener("pointerdown", hideTip, true);
+    window.addEventListener("wheel", hideTip, { passive: true, capture: true });
+    window.addEventListener("keydown", hideTip, true);
+    window.addEventListener("blur", hideTip);
+}
+
+installGlobalTooltips();
