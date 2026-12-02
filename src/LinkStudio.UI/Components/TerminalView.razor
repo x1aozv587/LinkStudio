@@ -1273,29 +1273,32 @@
 
             RefreshPorts();
 
-            // 如果当前正打开的真实串口已从系统端口列表消失，说明设备被物理拔出：
-            // 立即记日志、提示用户并自动关闭连接与串口日志，无需用户再手动点关闭。
-            if (_device is SerialPortDevice activeSerial
-                && !_isChanging
-                && !_availablePorts.Contains(activeSerial.Name, StringComparer.OrdinalIgnoreCase))
+            // 如果当前正打开的真实串口已从系统端口列表消失，或底层 USB-CDC 句柄已失效（Windows 在句柄未关时会残留同名 COM），
+            // 立即探测并在拔线时自动关闭释放句柄，避免僵尸端口留在注册表导致再次插入出现重复 COM 项。
+            if (_device is SerialPortDevice activeSerial && !_isChanging)
             {
-                var removedPort = activeSerial.Name;
-                Serilog.Log.Warning("检测到当前串口 {PortName} 已被拔出，自动关闭连接", removedPort);
-                AppendSystemEntry($"检测到串口 {removedPort} 已被拔出，已自动关闭连接。");
-                _connectionError = $"串口 {removedPort} 已被拔出，已自动关闭。";
-
-                _isChanging = true;
-                try
+                var stillListed = _availablePorts.Contains(activeSerial.Name, StringComparer.OrdinalIgnoreCase);
+                var stillAlive = stillListed && await activeSerial.ProbeAliveAsync();
+                if (!stillAlive)
                 {
-                    await StopSessionAsync();
-                    _status = "设备已拔出";
-                }
-                finally
-                {
-                    _isChanging = false;
-                }
+                    var removedPort = activeSerial.Name;
+                    Serilog.Log.Warning("检测到当前串口 {PortName} 已被拔出，自动关闭连接", removedPort);
+                    AppendSystemEntry($"检测到串口 {removedPort} 已被拔出，已自动关闭连接。");
+                    _connectionError = $"串口 {removedPort} 已被拔出，已自动关闭。";
 
-                RefreshPorts();
+                    _isChanging = true;
+                    try
+                    {
+                        await StopSessionAsync();
+                        _status = "设备已拔出";
+                    }
+                    finally
+                    {
+                        _isChanging = false;
+                    }
+
+                    RefreshPorts();
+                }
             }
             else if (_device is UsbHidDevice activeHid
                 && !_isChanging

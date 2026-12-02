@@ -22,4 +22,10 @@ namespace LinkStudio.Core.Devices.Serial
 
     /// <summary>串口事件投递的可读通知。Worker 根据当前可读字节数读取，无需回执。</summary>
     internal sealed record ReadAvailableSerialCommand : SerialCommand;
+
+    /// <summary>
+    /// 探测已打开串口的底层句柄是否仍然存活（用于识别 Windows USB-CDC 拔线后的僵尸句柄）。
+    /// </summary>
+    internal sealed record ProbeSerialCommand(
+        TaskCompletionSource<bool> Completion) : SerialCommand;
 }

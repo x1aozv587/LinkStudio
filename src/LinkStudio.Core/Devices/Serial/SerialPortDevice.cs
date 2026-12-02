@@ -85,8 +85,47 @@ namespace LinkStudio.Core.Devices.Serial
         /// </summary>
         public event EventHandler<Exception>? Faulted;
 
-        /// <summary>枚举系统当前报告的串口名称。</summary>
-        public static string[] GetAvailablePorts() => SerialPort.GetPortNames();
+        /// <summary>枚举系统当前报告的串口名称（去重并按 COM 编号自然排序，避免 Windows USB-CDC 残留重复项）。</summary>
+        public static string[] GetAvailablePorts() =>
+            SerialPort.GetPortNames()
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(ExtractPortOrderKey)
+                .ThenBy(name => name, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+        private static int ExtractPortOrderKey(string portName)
+        {
+            if (portName.StartsWith("COM", StringComparison.OrdinalIgnoreCase)
+                && int.TryParse(portName.AsSpan(3), out var number))
+            {
+                return number;
+            }
+
+            return int.MaxValue;
+        }
+
+        /// <summary>
+        /// 探测当前已打开串口的底层设备是否仍然在线；若检测到 USB-CDC 拔线导致的僵尸句柄，自动关闭释放。
+        /// </summary>
+        public async Task<bool> ProbeAliveAsync()
+        {
+            if (Volatile.Read(ref _disposeStarted) == 1 || !IsOpen)
+            {
+                return false;
+            }
+
+            var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            try
+            {
+                await _commands.Writer.WriteAsync(new ProbeSerialCommand(completion)).ConfigureAwait(false);
+                return await completion.Task.ConfigureAwait(false);
+            }
+            catch (ChannelClosedException)
+            {
+                return false;
+            }
+        }
 
         /// <summary>按构造时的配置打开串口。底层同步 Open 开始后，取消只能停止调用方的等待。</summary>
         public Task OpenAsync(CancellationToken ct = default)
