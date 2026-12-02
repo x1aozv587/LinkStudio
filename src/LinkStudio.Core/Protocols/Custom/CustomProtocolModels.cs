@@ -63,7 +63,8 @@ namespace LinkStudio.Core.Protocols.Custom
         Float32 = 6,
         Utf8String = 7,
         RestUtf8 = 8,
-        HexBytes = 9
+        HexBytes = 9,
+        BitField = 10
     }
 
     /// <summary>
@@ -119,8 +120,13 @@ namespace LinkStudio.Core.Protocols.Custom
 
         public int Offset { get; set; }
 
-        // 仅 Utf8String / HexBytes 需要指定固定长度；RestUtf8 自动读取到载荷末尾。
+        // 仅 Utf8String / HexBytes 需要指定固定长度；RestUtf8 自动读取到载荷末尾；BitField 可选指定容器字节数（1/2/4，默认自动按位宽推导）。
         public int Length { get; set; }
+
+        // 仅 BitField 使用：从该字节/字最低有效位（LSB, bit0）起的位偏移（0~31）与位宽（1~32）。
+        public int BitOffset { get; set; }
+
+        public int BitLength { get; set; } = 1;
 
         public BinaryFieldType DataType { get; set; } = BinaryFieldType.UInt8;
 
