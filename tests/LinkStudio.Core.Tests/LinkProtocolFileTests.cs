@@ -90,5 +90,60 @@ namespace LinkStudio.Core.Tests
             Assert.Contains(imu.ProtocolRules, r => r.Kind == CustomProtocolKind.JsonObject);
             Assert.Contains(gnss.ProtocolRules, r => r.Kind == CustomProtocolKind.Nmea);
         }
+
+        [Fact]
+        public void BinaryFieldType_BitFieldExtractsSingleMultiBitAndCrossByteWithEnumMap()
+        {
+            // Byte 0 = 0b1011_0101 (0xB5): bit0=1, bit1..3=0b010(2), bit4..7=0b1011(11)
+            // Byte 1..2 (LE u16 = 0x1234): bits 4..11 = 0x23 (35)
+            byte[] payload = [0xB5, 0x34, 0x12];
+            var fields = new List<BinaryFieldRule>
+            {
+                new()
+                {
+                    Key = "flag.en",
+                    Offset = 0,
+                    DataType = BinaryFieldType.BitField,
+                    BitOffset = 0,
+                    BitLength = 1,
+                    EnumMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["0"] = "OFF", ["1"] = "ON" }
+                },
+                new()
+                {
+                    Key = "flag.mode",
+                    Offset = 0,
+                    DataType = BinaryFieldType.BitField,
+                    BitOffset = 1,
+                    BitLength = 3
+                },
+                new()
+                {
+                    Key = "flag.hi",
+                    Offset = 0,
+                    DataType = BinaryFieldType.BitField,
+                    BitOffset = 4,
+                    BitLength = 4
+                },
+                new()
+                {
+                    Key = "word.mid",
+                    Offset = 1,
+                    Length = 2,
+                    DataType = BinaryFieldType.BitField,
+                    BitOffset = 4,
+                    BitLength = 8,
+                    IsBigEndian = false
+                }
+            };
+
+            var extracted = new List<ParsedField>();
+            CustomBinaryProtocolEngine.ExtractFields(payload, fields, extracted);
+
+            var map = extracted.ToDictionary(f => f.Key);
+            Assert.Equal("ON", map["flag.en"].DisplayValue);
+            Assert.Equal(2, map["flag.mode"].NumberValue);
+            Assert.Equal(11, map["flag.hi"].NumberValue);
+            Assert.Equal(0x23, map["word.mid"].NumberValue);
+        }
     }
 }

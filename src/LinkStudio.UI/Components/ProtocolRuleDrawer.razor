@@ -37,6 +37,13 @@
             </button>
             <button type="button"
                     role="tab"
+                    aria-selected="@(_activeTab == "json")"
+                    class="ls-proto-tab @(_activeTab == "json" ? "is-active" : string.Empty)"
+                    @onclick="OpenJsonTab">
+                JSON 源码
+            </button>
+            <button type="button"
+                    role="tab"
                     aria-selected="@(_activeTab == "crc")"
                     class="ls-proto-tab @(_activeTab == "crc" ? "is-active" : string.Empty)"
                     @onclick='() => _activeTab = "crc"'>
@@ -51,7 +58,49 @@
             </button>
         </div>
 
-        @if (_activeTab == "crc")
+        @if (_activeTab == "json")
+        {
+            <div class="ls-drawer-body ls-proto-guide-body">
+                <section class="ls-guide-card ls-json-editor-card">
+                    <div class="ls-json-editor-head">
+                        <div>
+                            <h4>
+                                @(_jsonEditRuleId is null
+                                    ? $"整套协议 .lp JSON 源码（共 {Rules.Count} 条规则）"
+                                    : $"单条规则 JSON 源码（{Rules.FirstOrDefault(r => r.Id == _jsonEditRuleId)?.Name ?? "未命名"}）")
+                            </h4>
+                            <p class="ls-drawer-subtitle">
+                                可直接编写或粘贴 <code>.lp</code> JSON（支持 <code>BitField</code> 位域、多命令分流、枚举映射等），点击「应用并生效」即刻同步回可视化表单。
+                            </p>
+                        </div>
+                        @if (_jsonEditRuleId is not null)
+                        {
+                            <button type="button" class="ls-link-btn" @onclick="OpenJsonTab">切换编辑全部</button>
+                        }
+                    </div>
+
+                    <div class="ls-json-editor-actions">
+                        <button type="button" class="ls-btn-subtle is-accent" @onclick="ApplyJsonEditorAsync">应用并生效</button>
+                        <button type="button" class="ls-btn-subtle" @onclick="FormatJsonEditor">格式化 JSON</button>
+                        <button type="button" class="ls-btn-subtle" @onclick="ReloadJsonEditor">重置为当前规则</button>
+                        <button type="button" class="ls-btn-subtle" @onclick="CopyJsonEditorAsync">复制 JSON</button>
+                    </div>
+
+                    <textarea class="ls-input ls-proto-json-editor ls-mono"
+                              rows="20"
+                              spellcheck="false"
+                              placeholder="在此粘贴或编辑 .lp JSON 协议定义..."
+                              @bind="_jsonEditorText"
+                              @bind:event="oninput"></textarea>
+
+                    @if (!string.IsNullOrEmpty(_jsonEditorNotice))
+                    {
+                        <div class="ls-sample-result @(_jsonEditorIsError ? "is-bad" : "is-ok") ls-mono">@_jsonEditorNotice</div>
+                    }
+                </section>
+            </div>
+        }
+        else if (_activeTab == "crc")
         {
             var crcBytes = TryParseCrcHex(_crcHexInput);
             var sliceStart = Math.Clamp(_crcRangeStart, 0, Math.Max(0, crcBytes.Length - 1));
@@ -281,6 +330,13 @@
 
                             <button type="button"
                                     class="ls-btn-subtle"
+                                    title="以 JSON 源码编辑此条规则"
+                                    @onclick="() => OpenSingleRuleJson(rule)">
+                                JSON
+                            </button>
+
+                            <button type="button"
+                                    class="ls-btn-subtle"
                                     title="将此条规则单独导出为 .lp 文件"
                                     @onclick="() => ExportSingleRuleAsync(rule)">
                                 导出
@@ -421,14 +477,34 @@
                                                         </div>
                                                     </div>
 
+                                                    @{
+                                                        var hasActiveCrc = col.Checksum is { Algorithm: not BinaryChecksumKind.None };
+                                                        var isCrcOpen = _expandedCrcCols.Contains(col);
+                                                        var crcRangeStartIdx = -1;
+                                                        var crcRangeEndIdx = -1;
+                                                        if (hasActiveCrc && subBytes.Length > 0)
+                                                        {
+                                                            crcRangeStartIdx = Math.Clamp(col.Checksum!.StartOffset, 0, subBytes.Length - 1);
+                                                            var rawEnd = col.Checksum.EndOffset.HasValue
+                                                                ? (col.Checksum.EndOffset.Value < 0 ? subBytes.Length + col.Checksum.EndOffset.Value : col.Checksum.EndOffset.Value)
+                                                                : subBytes.Length;
+                                                            crcRangeEndIdx = Math.Clamp(rawEnd - 1, crcRangeStartIdx - 1, subBytes.Length - 1);
+                                                        }
+                                                    }
+
                                                     @if (subBytes.Length > 0)
                                                     {
                                                         <div class="ls-hex-byte-strip ls-mono">
                                                             @for (var bIdx = 0; bIdx < subBytes.Length; bIdx++)
                                                             {
-                                                                <span class="ls-hex-byte-cell">
-                                                                    <span class="ls-hex-byte-idx">@bIdx</span>@subBytes[bIdx].ToString("X2")
-                                                                </span>
+                                                                var bIdxCopy = bIdx;
+                                                                var inCrcRange = hasActiveCrc && bIdxCopy >= crcRangeStartIdx && bIdxCopy <= crcRangeEndIdx;
+                                                                <button type="button"
+                                                                        class="ls-hex-byte-cell ls-hex-byte-btn @(inCrcRange ? "is-crc-range" : string.Empty)"
+                                                                        title="@($"字节 #{bIdxCopy} (0x{subBytes[bIdxCopy]:X2}) — 点击填入子字段偏移")"
+                                                                        @onclick="() => OnHexByteCellClickedAsync(col, bIdxCopy)">
+                                                                    <span class="ls-hex-byte-idx">@bIdxCopy</span>@subBytes[bIdxCopy].ToString("X2")
+                                                                </button>
                                                             }
                                                         </div>
                                                     }
@@ -469,6 +545,25 @@
                                                                            value="@(sub.Length > 0 ? sub.Length : 1)"
                                                                            @oninput="e => MutateIntAsync(e, v => sub.Length = Math.Max(1, v))" />
                                                                 }
+                                                                else if (sub.DataType == BinaryFieldType.BitField)
+                                                                {
+                                                                    <input class="ls-input ls-xs-input ls-mono"
+                                                                           type="number"
+                                                                           min="0"
+                                                                           max="31"
+                                                                           placeholder="位偏移"
+                                                                           title="位偏移（从 bit0 LSB 起，0~31）"
+                                                                           value="@sub.BitOffset"
+                                                                           @oninput="e => MutateIntAsync(e, v => sub.BitOffset = Math.Clamp(v, 0, 31))" />
+                                                                    <input class="ls-input ls-xs-input ls-mono"
+                                                                           type="number"
+                                                                           min="1"
+                                                                           max="32"
+                                                                           placeholder="位宽"
+                                                                           title="提取位宽（1~32 bit）"
+                                                                           value="@(sub.BitLength > 0 ? sub.BitLength : 1)"
+                                                                           @oninput="e => MutateIntAsync(e, v => sub.BitLength = Math.Clamp(v, 1, 32))" />
+                                                                }
                                                                 else if (sub.DataType is BinaryFieldType.UInt16 or BinaryFieldType.Int16 or BinaryFieldType.UInt32 or BinaryFieldType.Int32 or BinaryFieldType.Float32)
                                                                 {
                                                                     <button type="button"
@@ -494,77 +589,87 @@
                                                     }
 
                                                     @{
-                                                        var hasActiveCrc = col.Checksum is { Algorithm: not BinaryChecksumKind.None };
                                                         string? crcPreviewHex = null;
                                                         ushort crcPreviewVal = 0;
                                                         var hasCrcPreview = hasActiveCrc
                                                             && subBytes.Length > 0
                                                             && CustomTextProtocolParser.TryComputeHexChecksum(subBytes, col.Checksum!, out crcPreviewVal, out crcPreviewHex);
                                                     }
-                                                    <details class="ls-hex-crc-details">
-                                                        <summary class="ls-hex-crc-summary">
-                                                            <span>高级配置：CRC 校验列</span>
+                                                    <div class="ls-hex-crc-panel @(isCrcOpen ? "is-open" : string.Empty)">
+                                                        <button type="button"
+                                                                class="ls-hex-crc-toggle"
+                                                                aria-expanded="@isCrcOpen"
+                                                                @onclick="() => ToggleCrcPanel(col)">
+                                                            <span class="ls-hex-crc-chevron" aria-hidden="true">@(isCrcOpen ? "▾" : "▸")</span>
+                                                            <span class="ls-hex-crc-title">高级配置：CRC 校验列</span>
                                                             @if (hasActiveCrc)
                                                             {
                                                                 <span class="ls-rule-state-pill is-on ls-mono">
                                                                     @(string.IsNullOrWhiteSpace(col.Checksum!.OutputKey) ? $"{col.Key}.crc" : col.Checksum.OutputKey)@(hasCrcPreview ? $" → {crcPreviewHex}" : string.Empty)
                                                                 </span>
                                                             }
-                                                        </summary>
-                                                        <div class="ls-hex-crc-body">
-                                                            <div class="ls-proto-form-grid">
+                                                            else
+                                                            {
+                                                                <span class="ls-hex-crc-hint">@(isCrcOpen ? "收起" : "点击展开")</span>
+                                                            }
+                                                        </button>
+                                                        @if (isCrcOpen)
+                                                        {
+                                                            <div class="ls-hex-crc-body">
+                                                                <div class="ls-proto-form-grid">
+                                                                    <label class="ls-proto-field">
+                                                                        <span>校验算法</span>
+                                                                        <LinkSelect TValue="BinaryChecksumKind"
+                                                                                    Options="_checksumOptions"
+                                                                                    Value="@(col.Checksum?.Algorithm ?? BinaryChecksumKind.None)"
+                                                                                    ValueChanged="v => UpdateHexChecksumAsync(col, ck => ck.Algorithm = v)"
+                                                                                    IsMono="true"
+                                                                                    AriaLabel="HEX 列校验算法" />
+                                                                    </label>
+                                                                    <label class="ls-proto-field">
+                                                                        <span>输出字段名</span>
+                                                                        <input class="ls-input ls-mono"
+                                                                               type="text"
+                                                                               placeholder="@($"{(string.IsNullOrWhiteSpace(col.Key) ? "hex" : col.Key)}.crc")"
+                                                                               value="@(col.Checksum?.OutputKey ?? string.Empty)"
+                                                                               @oninput="e => UpdateHexChecksumAsync(col, ck => ck.OutputKey = e.Value?.ToString() ?? string.Empty)" />
+                                                                    </label>
+                                                                    <label class="ls-proto-field">
+                                                                        <span>起始偏移</span>
+                                                                        <input class="ls-input ls-mono"
+                                                                               type="number"
+                                                                               min="0"
+                                                                               placeholder="0"
+                                                                               value="@(col.Checksum?.StartOffset ?? 0)"
+                                                                               @oninput="e => UpdateHexChecksumIntAsync(col, e, (ck, v) => ck.StartOffset = Math.Max(0, v))" />
+                                                                    </label>
+                                                                    <label class="ls-proto-field">
+                                                                        <span>结束偏移</span>
+                                                                        <input class="ls-input ls-mono"
+                                                                               type="number"
+                                                                               placeholder="末尾，或 -2 排除尾2字节"
+                                                                               value="@(col.Checksum?.EndOffset?.ToString() ?? string.Empty)"
+                                                                               @oninput="e => UpdateHexChecksumNullableIntAsync(col, e, (ck, v) => ck.EndOffset = v)" />
+                                                                    </label>
+                                                                </div>
                                                                 <label class="ls-proto-field">
-                                                                    <span>校验算法</span>
-                                                                    <LinkSelect TValue="BinaryChecksumKind"
-                                                                                Options="_checksumOptions"
-                                                                                Value="@(col.Checksum?.Algorithm ?? BinaryChecksumKind.None)"
-                                                                                ValueChanged="v => UpdateHexChecksumAsync(col, ck => ck.Algorithm = v)"
-                                                                                IsMono="true"
-                                                                                AriaLabel="HEX 列校验算法" />
-                                                                </label>
-                                                                <label class="ls-proto-field">
-                                                                    <span>输出字段名</span>
+                                                                    <span>比对目标（可选，自动产出 <code>_ok</code>）</span>
                                                                     <input class="ls-input ls-mono"
                                                                            type="text"
-                                                                           placeholder="@($"{(string.IsNullOrWhiteSpace(col.Key) ? "hex" : col.Key)}.crc")"
-                                                                           value="@(col.Checksum?.OutputKey ?? string.Empty)"
-                                                                           @oninput="e => UpdateHexChecksumAsync(col, ck => ck.OutputKey = e.Value?.ToString() ?? string.Empty)" />
+                                                                           placeholder="填同帧字段名如 lora.seq，或 $tail 比对末尾字节"
+                                                                           value="@(col.Checksum?.CompareTarget ?? string.Empty)"
+                                                                           @oninput="e => UpdateHexChecksumAsync(col, ck => ck.CompareTarget = e.Value?.ToString())" />
                                                                 </label>
-                                                                <label class="ls-proto-field">
-                                                                    <span>起始偏移</span>
-                                                                    <input class="ls-input ls-mono"
-                                                                           type="number"
-                                                                           min="0"
-                                                                           placeholder="0"
-                                                                           value="@(col.Checksum?.StartOffset ?? 0)"
-                                                                           @oninput="e => UpdateHexChecksumIntAsync(col, e, (ck, v) => ck.StartOffset = Math.Max(0, v))" />
-                                                                </label>
-                                                                <label class="ls-proto-field">
-                                                                    <span>结束偏移</span>
-                                                                    <input class="ls-input ls-mono"
-                                                                           type="number"
-                                                                           placeholder="末尾，或 -2 排除尾2字节"
-                                                                           value="@(col.Checksum?.EndOffset?.ToString() ?? string.Empty)"
-                                                                           @oninput="e => UpdateHexChecksumNullableIntAsync(col, e, (ck, v) => ck.EndOffset = v)" />
-                                                                </label>
-                                                            </div>
-                                                            <label class="ls-proto-field">
-                                                                <span>比对目标（可选，自动产出 <code>_ok</code>）</span>
-                                                                <input class="ls-input ls-mono"
-                                                                       type="text"
-                                                                       placeholder="填同帧字段名如 lora.seq，或 $tail 比对末尾字节"
-                                                                       value="@(col.Checksum?.CompareTarget ?? string.Empty)"
-                                                                       @oninput="e => UpdateHexChecksumAsync(col, ck => ck.CompareTarget = e.Value?.ToString())" />
-                                                            </label>
 
-                                                            @if (hasCrcPreview)
-                                                            {
-                                                                <div class="ls-hex-sub-preview ls-mono">
-                                                                    → 实时计算：<strong>@crcPreviewHex</strong>（十进制 @crcPreviewVal）
-                                                                </div>
-                                                            }
-                                                        </div>
-                                                    </details>
+                                                                @if (hasCrcPreview)
+                                                                {
+                                                                    <div class="ls-hex-sub-preview ls-mono">
+                                                                        → 实时计算：<strong>@crcPreviewHex</strong>（十进制 @crcPreviewVal）
+                                                                    </div>
+                                                                }
+                                                            </div>
+                                                        }
+                                                    </div>
                                                 </div>
                                             }
                                         </div>
@@ -707,6 +812,25 @@
                                                                 ValueChanged="v => MutateAsync(() => field.DataType = v)"
                                                                 CssClass="ls-type-select"
                                                                 AriaLabel="字段类型" />
+                                                    @if (field.DataType == BinaryFieldType.BitField)
+                                                    {
+                                                        <input class="ls-input ls-xs-input ls-mono"
+                                                               type="number"
+                                                               min="0"
+                                                               max="31"
+                                                               placeholder="位偏移"
+                                                               title="位偏移（从 bit0 LSB 起，0~31）"
+                                                               value="@field.BitOffset"
+                                                               @oninput="e => MutateIntAsync(e, v => field.BitOffset = Math.Clamp(v, 0, 31))" />
+                                                        <input class="ls-input ls-xs-input ls-mono"
+                                                               type="number"
+                                                               min="1"
+                                                               max="32"
+                                                               placeholder="位宽"
+                                                               title="提取位宽（1~32 bit）"
+                                                               value="@(field.BitLength > 0 ? field.BitLength : 1)"
+                                                               @oninput="e => MutateIntAsync(e, v => field.BitLength = Math.Clamp(v, 1, 32))" />
+                                                    }
                                                     <button type="button"
                                                             class="ls-icon-btn ls-icon-btn-sm ls-btn-danger-icon"
                                                             @onclick="() => RemoveBinaryFieldAsync(cmd, fieldIdx)">
@@ -821,7 +945,8 @@
         new(BinaryFieldType.Float32, "f32"),
         new(BinaryFieldType.RestUtf8, "剩余文本"),
         new(BinaryFieldType.Utf8String, "定长文本"),
-        new(BinaryFieldType.HexBytes, "HEX")
+        new(BinaryFieldType.HexBytes, "HEX"),
+        new(BinaryFieldType.BitField, "Bit位")
     ];
 
     [Inject]
@@ -861,6 +986,13 @@
     private IReadOnlyList<ProtocolPresetEntry> _builtInPresets = [];
     private string? _ioNotice;
     private bool _ioNoticeIsError;
+    private int _ioNoticeVersion;
+    private readonly HashSet<CustomTextColumnRule> _expandedCrcCols = [];
+    private string _jsonEditorText = string.Empty;
+    private string? _jsonEditRuleId;
+    private string? _jsonEditorNotice;
+    private bool _jsonEditorIsError;
+    private int _jsonEditorNoticeVersion;
 
     protected override void OnParametersSet()
     {
@@ -1077,8 +1209,163 @@
 
     private void ShowIoNotice(string message, bool isError)
     {
+        var version = ++_ioNoticeVersion;
         _ioNotice = message;
         _ioNoticeIsError = isError;
+        _ = AutoDismissIoNoticeAsync(version, isError ? 4200 : 2600);
+    }
+
+    private async Task AutoDismissIoNoticeAsync(int version, int delayMs)
+    {
+        await Task.Delay(delayMs);
+        if (_ioNoticeVersion == version)
+        {
+            _ioNotice = null;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void ShowJsonNotice(string message, bool isError)
+    {
+        var version = ++_jsonEditorNoticeVersion;
+        _jsonEditorNotice = message;
+        _jsonEditorIsError = isError;
+        if (!isError)
+        {
+            _ = AutoDismissJsonNoticeAsync(version, 2600);
+        }
+    }
+
+    private async Task AutoDismissJsonNoticeAsync(int version, int delayMs)
+    {
+        await Task.Delay(delayMs);
+        if (_jsonEditorNoticeVersion == version)
+        {
+            _jsonEditorNotice = null;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void ToggleCrcPanel(CustomTextColumnRule col)
+    {
+        if (!_expandedCrcCols.Add(col))
+        {
+            _expandedCrcCols.Remove(col);
+        }
+    }
+
+    private Task OnHexByteCellClickedAsync(CustomTextColumnRule col, int byteIndex)
+    {
+        return MutateAsync(() =>
+        {
+            if (col.SubBinaryFields.Count == 0)
+            {
+                col.SubBinaryFields.Add(new BinaryFieldRule
+                {
+                    Key = $"{(string.IsNullOrWhiteSpace(col.Key) ? "hex" : col.Key)}.b{byteIndex}",
+                    Offset = byteIndex,
+                    DataType = BinaryFieldType.UInt8
+                });
+            }
+            else
+            {
+                col.SubBinaryFields[^1].Offset = byteIndex;
+            }
+        });
+    }
+
+    private void OpenJsonTab()
+    {
+        _jsonEditRuleId = null;
+        _jsonEditorNotice = null;
+        _jsonEditorText = LinkProtocolFile.SerializeRules("workspace-protocols", Rules);
+        _activeTab = "json";
+    }
+
+    private void OpenSingleRuleJson(CustomProtocolRule rule)
+    {
+        _jsonEditRuleId = rule.Id;
+        _jsonEditorNotice = null;
+        _jsonEditorText = LinkProtocolFile.SerializeRule(rule);
+        _activeTab = "json";
+    }
+
+    private void ReloadJsonEditor()
+    {
+        _jsonEditorNotice = null;
+        if (_jsonEditRuleId is not null)
+        {
+            var single = Rules.FirstOrDefault(r => string.Equals(r.Id, _jsonEditRuleId, StringComparison.Ordinal));
+            if (single is not null)
+            {
+                _jsonEditorText = LinkProtocolFile.SerializeRule(single);
+                return;
+            }
+        }
+
+        _jsonEditRuleId = null;
+        _jsonEditorText = LinkProtocolFile.SerializeRules("workspace-protocols", Rules);
+    }
+
+    private void FormatJsonEditor()
+    {
+        var parsed = LinkProtocolFile.TryDeserialize(_jsonEditorText, regenerateRuleIds: false);
+        if (parsed is null)
+        {
+            _jsonEditorNotice = "JSON 格式无效，请检查括号、逗号或字段类型拼写。";
+            _jsonEditorIsError = true;
+            return;
+        }
+
+        _jsonEditorText = LinkProtocolFile.Serialize(parsed);
+        ShowJsonNotice("已格式化 JSON ✓", isError: false);
+    }
+
+    private async Task CopyJsonEditorAsync()
+    {
+        try
+        {
+            await using var jsModule = await JS.InvokeAsync<IJSObjectReference>(
+                "import", "./_content/LinkStudio.UI/js/workbench.js");
+            await jsModule.InvokeVoidAsync("copyTextToClipboard", _jsonEditorText, false);
+            ShowJsonNotice("已复制 JSON 到剪贴板 ✓", isError: false);
+        }
+        catch (Exception error)
+        {
+            ShowJsonNotice($"复制失败：{error.Message}", isError: true);
+        }
+    }
+
+    private async Task ApplyJsonEditorAsync()
+    {
+        var parsed = LinkProtocolFile.TryDeserialize(_jsonEditorText, regenerateRuleIds: false);
+        if (parsed is null || parsed.Rules.Count == 0)
+        {
+            ShowJsonNotice("JSON 格式无效或未包含任何有效规则，请检查后重试。", isError: true);
+            return;
+        }
+
+        if (_jsonEditRuleId is not null)
+        {
+            var targetIdx = Rules.FindIndex(r => string.Equals(r.Id, _jsonEditRuleId, StringComparison.Ordinal));
+            if (targetIdx >= 0)
+            {
+                var updated = parsed.Rules[0];
+                updated.Id = _jsonEditRuleId;
+                Rules[targetIdx] = updated;
+                _jsonEditorText = LinkProtocolFile.SerializeRule(updated);
+                ShowJsonNotice($"已更新规则「{updated.Name}」并同步到可视化表单 ✓", isError: false);
+                await OnRulesChanged.InvokeAsync();
+                return;
+            }
+        }
+
+        Rules.Clear();
+        Rules.AddRange(parsed.Rules);
+        _jsonEditRuleId = null;
+        _jsonEditorText = LinkProtocolFile.SerializeRules("workspace-protocols", Rules);
+        ShowJsonNotice($"已应用全部 {Rules.Count} 条规则并同步到可视化表单 ✓", isError: false);
+        await OnRulesChanged.InvokeAsync();
     }
 
     private static string SanitizeFileName(string name)
@@ -1090,6 +1377,7 @@
 
     private async Task RemoveRuleAsync(string ruleId)
     {
+        _ioNotice = null;
         Rules.RemoveAll(r => string.Equals(r.Id, ruleId, StringComparison.Ordinal));
         if (string.Equals(_expandedRuleId, ruleId, StringComparison.Ordinal))
         {
@@ -1307,6 +1595,13 @@
         }
 
         var f = list[0];
+        if (f.NumberValue.HasValue && field.DataType == BinaryFieldType.BitField)
+        {
+            var bits = Math.Clamp(field.BitLength > 0 ? field.BitLength : 1, 1, 32);
+            var binStr = Convert.ToString((long)f.NumberValue.Value, 2).PadLeft(bits, '0');
+            return $"{f.DisplayValue} (0b{binStr})";
+        }
+
         if (f.NumberValue.HasValue && field.DataType is BinaryFieldType.UInt8 or BinaryFieldType.UInt16 or BinaryFieldType.UInt32)
         {
             var intVal = (long)f.NumberValue.Value;

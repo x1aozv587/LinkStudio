@@ -147,8 +147,55 @@ namespace LinkStudio.Core.Protocols.Custom
                         var hex = Convert.ToHexString(payload.Slice(field.Offset, len));
                         destination.Add(ParsedField.Text(field.Key, hex, field.Unit));
                         break;
+
+                    case BinaryFieldType.BitField:
+                        if (TryReadBitField(payload, field, out var bitValue))
+                        {
+                            AddNumericOrEnum(destination, field, bitValue);
+                        }
+                        break;
                 }
             }
+        }
+
+        private static bool TryReadBitField(ReadOnlySpan<byte> payload, BinaryFieldRule field, out ulong value)
+        {
+            value = 0;
+            var bitOffset = Math.Clamp(field.BitOffset, 0, 31);
+            var bitLength = Math.Clamp(field.BitLength <= 0 ? 1 : field.BitLength, 1, 32);
+            if (bitOffset + bitLength > 32)
+            {
+                return false;
+            }
+
+            var minBytes = (bitOffset + bitLength + 7) / 8;
+            var byteCount = field.Length is >= 1 and <= 4
+                ? Math.Max(field.Length, minBytes)
+                : minBytes;
+            if (byteCount > 4 || field.Offset + byteCount > payload.Length)
+            {
+                return false;
+            }
+
+            ulong raw = 0;
+            if (field.IsBigEndian)
+            {
+                for (var i = 0; i < byteCount; i++)
+                {
+                    raw = (raw << 8) | payload[field.Offset + i];
+                }
+            }
+            else
+            {
+                for (var i = 0; i < byteCount; i++)
+                {
+                    raw |= (ulong)payload[field.Offset + i] << (i * 8);
+                }
+            }
+
+            var mask = bitLength == 32 ? 0xFFFF_FFFFUL : (1UL << bitLength) - 1UL;
+            value = (raw >> bitOffset) & mask;
+            return true;
         }
 
         public static bool TryParseSampleHex(CustomProtocolRule rule, string hexText, out ParsedFrame? parsed)

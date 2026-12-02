@@ -3621,12 +3621,50 @@ input[type="number"] {
 }
 
 .ls-canvas-cell.is-dragging {
-    opacity: 0.45;
+    opacity: 0.32;
+    border: 1.5px dashed var(--ls-accent);
 }
 
 .ls-canvas-cell.is-drag-over {
-    border-style: solid;
+    position: relative;
+    border: 2px solid var(--ls-accent);
     box-shadow: 0 0 0 3px var(--ls-accent-ring);
+}
+
+.ls-drag-ghost-glass {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 9999;
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 240px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--ls-bg-surface) 70%, transparent);
+    backdrop-filter: blur(12px) saturate(160%);
+    -webkit-backdrop-filter: blur(12px) saturate(160%);
+    border: 1px solid color-mix(in srgb, var(--ls-accent) 50%, var(--ls-border-strong));
+    color: var(--ls-text-primary);
+    font-size: 12.5px;
+    font-weight: 600;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    will-change: transform;
+}
+
+.ls-drag-ghost-grip {
+    color: var(--ls-accent);
+    letter-spacing: -2px;
+    font-size: 13px;
+    line-height: 1;
+}
+
+.ls-drag-ghost-name {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .ls-drag-grip {
@@ -4724,6 +4762,112 @@ input[type="number"] {
 
 .ls-hex-crc-details[open] > .ls-hex-crc-summary::before {
     transform: rotate(90deg);
+}
+
+.ls-hex-crc-panel {
+    margin-top: 6px;
+    border-radius: 8px;
+    background: var(--ls-bg-surface);
+    border: 1px solid var(--ls-border-strong);
+    overflow: hidden;
+}
+
+.ls-hex-crc-panel.is-open {
+    border-color: var(--ls-accent);
+}
+
+.ls-hex-crc-toggle {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    border: none;
+    background: color-mix(in srgb, var(--ls-bg-elevated) 60%, transparent);
+    color: var(--ls-text-primary);
+    font-size: 12px;
+    font-weight: 700;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.14s ease;
+}
+
+.ls-hex-crc-toggle:hover {
+    background: color-mix(in srgb, var(--ls-accent) 12%, var(--ls-bg-elevated));
+}
+
+.ls-hex-crc-chevron {
+    font-size: 11px;
+    color: var(--ls-accent);
+    width: 12px;
+    text-align: center;
+}
+
+.ls-hex-crc-title {
+    flex: 1;
+}
+
+.ls-hex-crc-hint {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--ls-text-muted);
+}
+
+.ls-hex-crc-panel .ls-hex-crc-body {
+    margin-top: 0;
+    padding: 10px 12px 12px;
+    border-top: 1px solid var(--ls-border-subtle);
+}
+
+.ls-hex-byte-btn {
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.ls-hex-byte-btn:hover {
+    border-color: var(--ls-accent);
+    background: color-mix(in srgb, var(--ls-accent) 14%, var(--ls-bg-surface));
+}
+
+.ls-hex-byte-cell.is-crc-range {
+    border-color: var(--ls-accent);
+    background: color-mix(in srgb, var(--ls-accent) 18%, var(--ls-bg-surface));
+}
+
+.ls-proto-preset-bar {
+    padding-top: 4px;
+    padding-bottom: 8px;
+    border-top: 1px dashed var(--ls-border-subtle);
+    flex-wrap: wrap;
+}
+
+.ls-json-editor-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.ls-json-editor-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.ls-json-editor-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.ls-proto-json-editor {
+    width: 100%;
+    min-height: 360px;
+    resize: vertical;
+    line-height: 1.5;
+    font-size: 12px;
+    tab-size: 2;
 }
 
 .ls-hex-crc-body {
