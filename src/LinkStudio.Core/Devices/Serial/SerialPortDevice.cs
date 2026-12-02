@@ -46,7 +46,9 @@ namespace LinkStudio.Core.Devices.Serial
                 DataBits = config.DataBits,
                 StopBits = config.StopBits,
                 Parity = config.Parity,
-                FlowControl = config.FlowControl
+                FlowControl = config.FlowControl,
+                DtrEnable = config.DtrEnable,
+                RtsEnable = config.RtsEnable
             };
 
             // 两个队列均禁用同步延续，避免唤醒的消费者在写入者的调用栈上直接执行。

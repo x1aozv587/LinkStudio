@@ -36,5 +36,15 @@ namespace LinkStudio.Core.Models
         /// 流控
         /// </summary>
         public Handshake FlowControl { get; set; } = Handshake.None;
+
+        /// <summary>
+        /// 打开串口时是否拉高 DTR（USB-CDC ACM 虚拟串口通常需要 DTR=true 才会建立宿主链接并收发数据）。
+        /// </summary>
+        public bool DtrEnable { get; set; } = true;
+
+        /// <summary>
+        /// 打开串口时是否拉高 RTS（非硬件 RTS/CTS 流控时生效）。
+        /// </summary>
+        public bool RtsEnable { get; set; } = true;
     }
 }
