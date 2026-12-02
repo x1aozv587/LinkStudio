@@ -35,6 +35,9 @@ namespace LinkStudio.Core.Devices.Serial
                             case ReadAvailableSerialCommand:
                                 await HandleReadAvailableAsync();
                                 break;
+                            case ProbeSerialCommand probe:
+                                HandleProbe(probe);
+                                break;
                         }
                     }
                     catch (OperationCanceledException) when (GetToken(command).IsCancellationRequested)
@@ -198,6 +201,29 @@ namespace LinkStudio.Core.Devices.Serial
             }
         }
 
+        private void HandleProbe(ProbeSerialCommand command)
+        {
+            if (_port is not { IsOpen: true } port)
+            {
+                command.Completion.TrySetResult(false);
+                return;
+            }
+
+            try
+            {
+                // 触发 Win32 ClearCommError 与 GetCommModemStatus：USB-CDC 物理拔线后哪怕注册表仍残留 COM 名，
+                // 这两个内核调用也会立刻抛 IOException/UnauthorizedAccessException，从而及时发现僵尸句柄。
+                _ = port.BytesToRead;
+                _ = port.CtsHolding;
+                command.Completion.TrySetResult(true);
+            }
+            catch (Exception error)
+            {
+                HandleFault(error);
+                command.Completion.TrySetResult(false);
+            }
+        }
+
         private static void LogReceivedData(byte[] data)
         {
             if (Log.IsEnabled(Serilog.Events.LogEventLevel.Debug))
@@ -294,6 +320,9 @@ namespace LinkStudio.Core.Devices.Serial
                 case SendSerialCommand send:
                     send.Completion.TrySetException(error);
                     break;
+                case ProbeSerialCommand probe:
+                    probe.Completion.TrySetResult(false);
+                    break;
             }
         }
 
@@ -311,6 +340,9 @@ namespace LinkStudio.Core.Devices.Serial
                     break;
                 case SendSerialCommand send:
                     send.Completion.TrySetCanceled(ct);
+                    break;
+                case ProbeSerialCommand probe:
+                    probe.Completion.TrySetResult(false);
                     break;
             }
         }
