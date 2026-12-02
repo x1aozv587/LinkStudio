@@ -100,18 +100,12 @@ namespace LinkStudio.UI.State
                     return ValueTask.CompletedTask;
                 });
 
+                // 仅按画板自身启用的 .lp 协议规则运行文本解析，不再隐式内置 JSON / NMEA。
                 var textPipeline = new ProtocolPipeline(
                     bus,
                     device.Id,
                     new LineFramer(),
-                    [
-                        new CompositeTextProtocolParser(
-                        [
-                            new NmeaProtocolParser(),
-                            new JsonProtocolParser(),
-                            new CustomTextProtocolParser(() => Hub.ActiveCustomRules)
-                        ])
-                    ],
+                    [new CustomTextProtocolParser(() => Hub.ActiveCustomRules)],
                     parsed =>
                     {
                         Hub.AddParsedFrame(parsed);

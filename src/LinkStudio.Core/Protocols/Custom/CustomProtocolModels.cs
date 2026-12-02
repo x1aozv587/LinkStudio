@@ -18,7 +18,17 @@ namespace LinkStudio.Core.Protocols.Custom
         /// <summary>
         /// 二进制结构体帧解析（支持帧头、命令字分流、长度、CRC/Sum/Xor 校验、大小端、缩放与枚举映射）。
         /// </summary>
-        BinaryFrame = 2
+        BinaryFrame = 2,
+
+        /// <summary>
+        /// JSON 对象解析（支持行内提取 {...}、可选根路径裁剪、键前缀与嵌套对象展平）。
+        /// </summary>
+        JsonObject = 3,
+
+        /// <summary>
+        /// NMEA 0183 卫星定位语句解析（支持 GGA / RMC / GSV / GSA 及可选语句白名单过滤）。
+        /// </summary>
+        Nmea = 4
     }
 
     public enum TextColumnType
@@ -186,6 +196,36 @@ namespace LinkStudio.Core.Protocols.Custom
         public bool ChecksumIsBigEndian { get; set; }
 
         public List<BinaryCommandRule> CommandRules { get; set; } = [];
+
+        // ---- JsonObject 配置 ----
+        public string JsonRootPath { get; set; } = string.Empty;
+
+        public string JsonKeyPrefix { get; set; } = string.Empty;
+
+        public bool JsonFlattenNested { get; set; } = true;
+
+        // ---- Nmea 配置 ----
+        // 可选语句类型白名单（如 ["GGA", "RMC", "GSV", "GSA"]）；留空表示解析全部支持的 NMEA 语句。
+        public List<string> NmeaSentenceTypes { get; set; } = [];
+
+        /// <summary>
+        /// 生成一份通用 JSON 解析规则。
+        /// </summary>
+        public static CustomProtocolRule CreateJsonExample() => new()
+        {
+            Name = "JSON 通用解析",
+            Kind = CustomProtocolKind.JsonObject,
+            JsonFlattenNested = true
+        };
+
+        /// <summary>
+        /// 生成一份标准 NMEA 0183 解析规则。
+        /// </summary>
+        public static CustomProtocolRule CreateNmeaExample() => new()
+        {
+            Name = "NMEA 0183 定位协议",
+            Kind = CustomProtocolKind.Nmea
+        };
 
         /// <summary>
         /// 生成一份 LoRa AT 文本报文示例规则（可直接解析 +LORADATA:-83, -6, 62421E066457, AA5F..., 2363）。

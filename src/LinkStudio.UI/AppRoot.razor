@@ -171,7 +171,7 @@
                 <header class="ls-drawer-header">
                     <div>
                         <h3>导入画板配置</h3>
-                        <p class="ls-drawer-subtitle">支持直接拖入 <code>.linkworkspace</code> 或 <code>.json</code> 文件，或手动选择本地文件。</p>
+                        <p class="ls-drawer-subtitle">支持直接拖入 <code>.lw</code>、<code>.linkworkspace</code> 或 <code>.json</code> 文件，或手动选择本地文件。</p>
                     </div>
                     <button type="button" class="ls-icon-btn" aria-label="关闭" @onclick="CloseImportModal">×</button>
                 </header>
@@ -179,10 +179,10 @@
                 <div class="ls-import-modal-body">
                     <div class="ls-import-dropzone">
                         <InputFile class="ls-import-file-input"
-                                   accept=".linkworkspace,.json"
+                                   accept=".lw,.linkworkspace,.json"
                                    OnChange="OnImportFileDroppedAsync" />
                         <div class="ls-import-dropzone-icon" aria-hidden="true">📂</div>
-                        <div class="ls-import-dropzone-title">将 .linkworkspace / .json 文件拖放到此处</div>
+                        <div class="ls-import-dropzone-title">将 .lw / .linkworkspace / .json 文件拖放到此处</div>
                         <div class="ls-import-dropzone-sub">或点击此区域浏览选择文件</div>
                     </div>
 
@@ -205,7 +205,7 @@
                         <div class="ls-import-paste-body">
                             <textarea class="ls-input ls-crc-textarea ls-mono"
                                       rows="6"
-                                      placeholder="粘贴 .linkworkspace JSON 内容..."
+                                      placeholder="粘贴 .lw JSON 内容..."
                                       @bind="_importJson"></textarea>
                             <div class="ls-import-picker-row">
                                 <button type="button"
@@ -402,7 +402,7 @@
         {
             var path = await FilePicker.PickFileAsync(
                 "选择要导入的画板文件",
-                "LinkStudio 画板 (*.linkworkspace;*.json)|*.linkworkspace;*.json|所有文件 (*.*)|*.*");
+                "LinkStudio 画板 (*.lw;*.linkworkspace;*.json)|*.lw;*.linkworkspace;*.json|所有文件 (*.*)|*.*");
             if (string.IsNullOrWhiteSpace(path))
             {
                 return;
@@ -447,7 +447,7 @@
         var parsed = WorkspaceStore.TryDeserialize(json);
         if (parsed is null)
         {
-            _importError = "文件或 JSON 格式无效，请确认是有效的 .linkworkspace 配置文件。";
+            _importError = "文件或 JSON 格式无效，请确认是有效的 .lw / .linkworkspace 配置文件。";
             return;
         }
 
