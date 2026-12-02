@@ -66,7 +66,11 @@
         </Style>
     </Window.Resources>
 
-    <Border x:Name="RootChromeBorder" Padding="0">
+    <Border x:Name="RootChromeBorder"
+            Padding="4,0,4,4"
+            Background="{DynamicResource TitleBarBg}"
+            BorderBrush="{DynamicResource TitleBarBorder}"
+            BorderThickness="1">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="34" />
