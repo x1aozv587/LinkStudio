@@ -156,9 +156,33 @@ namespace LinkStudio.Core.Protocols.Custom
             document.Description ??= string.Empty;
             document.Rules ??= [];
 
+            var idMap = new Dictionary<string, string>(StringComparer.Ordinal);
             for (var i = 0; i < document.Rules.Count; i++)
             {
-                NormalizeRule(document.Rules[i], regenerateRuleIds);
+                var rule = document.Rules[i];
+                var oldId = rule.Id;
+                NormalizeRule(rule, regenerateRuleIds);
+                if (regenerateRuleIds && !string.IsNullOrWhiteSpace(oldId))
+                {
+                    idMap[oldId] = rule.Id;
+                }
+            }
+
+            // 重新生成规则 Id 时同步重映射嵌套转发引用（ForwardToRuleId），确保双层协议联动不断裂。
+            if (idMap.Count > 0)
+            {
+                for (var i = 0; i < document.Rules.Count; i++)
+                {
+                    var cmds = document.Rules[i].CommandRules;
+                    for (var c = 0; c < cmds.Count; c++)
+                    {
+                        var target = cmds[c].ForwardToRuleId;
+                        if (!string.IsNullOrWhiteSpace(target) && idMap.TryGetValue(target, out var mapped))
+                        {
+                            cmds[c].ForwardToRuleId = mapped;
+                        }
+                    }
+                }
             }
         }
 
@@ -171,6 +195,7 @@ namespace LinkStudio.Core.Protocols.Custom
 
             rule.Name = string.IsNullOrWhiteSpace(rule.Name) ? "自定义协议" : rule.Name.Trim();
             rule.TextColumns ??= [];
+            rule.HeaderFields ??= [];
             rule.CommandRules ??= [];
             rule.NmeaSentenceTypes ??= [];
         }

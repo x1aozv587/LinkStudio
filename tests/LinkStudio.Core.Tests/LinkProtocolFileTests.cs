@@ -1,5 +1,6 @@
 using System.Text;
 using LinkStudio.Core.Bus;
+using LinkStudio.Core.Helper;
 using LinkStudio.Core.Protocols;
 using LinkStudio.Core.Protocols.Custom;
 using LinkStudio.Core.Workspaces;
@@ -144,6 +145,67 @@ namespace LinkStudio.Core.Tests
             Assert.Equal(2, map["flag.mode"].NumberValue);
             Assert.Equal(11, map["flag.hi"].NumberValue);
             Assert.Equal(0x23, map["word.mid"].NumberValue);
+        }
+
+        [Fact]
+        public void EvsdkTwoLayerProtocol_ReassemblesAll19ConsecutiveLogRecordsAcross9RealHidPackets()
+        {
+            var rules = ProtocolPresetLibrary.LoadPresetRules("evsdk-pack.lp");
+            Assert.Equal(2, rules.Count);
+
+            // 验证重新生成 Id 后，外层 cmd=0x06 的 ForwardToRuleId 依然准确指向内层规则 Id。
+            var outer = rules[0];
+            var inner = rules[1];
+            Assert.Equal(inner.Id, outer.CommandRules.First(c => c.CommandId == 6).ForwardToRuleId);
+
+            string[] realHidPacketsHex =
+            [
+                "06 C0 4D 28 00 80 0F 00 00 00 A5 FE EB F8 00 B4 0F 6B 2C 02 5D D7 49 00 08 08 4C 24 00 80 A5 FE A7 04 00 B4 0F 6B 2C 02 5E D7 89 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+                "06 23 D6 3B 08 00 C4 55 01 80 19 F9 02 00 A5 FE 93 AE 00 B4 0F 6B 2C 02 5F D7 C9 00 08 08 34 2F 00 80 03 00 00 00 34 2E 00 80 A5 FE 80 2A 00 B4 0F 6B 2C 02 60 D7 89 00 08 08 B4 2B 00 80 0F",
+                "06 BC D4 3B 00 00 00 A5 FE 08 77 00 B4 0F 6B 2C 02 61 D7 C8 00 08 08 5C 3F 00 80 10 00 00 00 0A 00 00 00 A5 FE C8 20 00 B4 0F 6B 2C 02 62 D7 89 00 08 00 C4 55 01 80 D9 E8 02 00 A5 FE FC 8A",
+                "06 4E 02 3B 00 B4 0F 6B 2C 02 63 D7 C9 00 08 08 A4 18 00 80 04 00 00 00 68 15 00 80 A5 FE 09 34 00 B4 0F 6B 2C 02 64 D7 C8 00 08 08 D8 32 00 80 10 00 00 00 0D 00 00 00 A5 FE A9 71 00 B4 0F",
+                "06 D7 A5 3B 6B 2C 02 65 D7 C8 00 08 08 D8 32 00 80 10 00 00 00 0F 00 00 00 A5 FE 61 A7 00 B4 0F 6B 2C 02 66 D7 89 00 08 08 C4 35 00 80 10 00 00 00 A5 FE 5D 8C 00 B4 0F 6B 2C 02 67 D7 C9 00",
+                "06 6A 49 3B 08 08 30 10 00 80 04 00 00 00 03 00 00 00 A5 FE EA 3F 00 B4 0F 6B 2C 02 68 D7 C8 00 08 08 E0 13 00 80 04 00 00 00 0A 00 00 00 A5 FE 62 62 00 B4 0F 6B 2C 02 69 D7 89 00 08 08 90",
+                "06 B0 DA 3B 14 00 80 04 00 00 00 A5 FE 8A 2D 00 B4 0F 6B 2C 02 6A D7 89 00 08 00 C4 55 01 80 23 08 03 00 A5 FE 2A 68 00 B4 0F 6B 2C 02 6B D7 89 00 08 00 C4 55 01 80 23 08 03 00 A5 FE 6B A0",
+                "06 E7 04 3B 00 B4 0F 6B 2C 02 6C D7 89 00 08 00 C4 55 01 80 23 08 03 00 A5 FE 18 A2 00 B4 0F 6B 2D 02 6D D7 89 00 08 00 C4 55 01 80 23 08 03 00 A5 FE F8 6C 00 B4 0F 6B 2D 02 6E D7 89 00 08",
+                "06 C6 24 21 00 C4 55 01 80 23 08 03 00 A5 FE 58 29 00 B4 0F 6B 2D 02 6F D7 89 00 08 00 C4 55 01 80 23 06 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+            ];
+
+            var framer = new BinaryFramer(rules);
+            var parser = new ConfigurableBinaryParser(rules);
+            var decodedIds = new List<int>();
+            var parsedRecords = new List<ParsedFrame>();
+
+            for (var i = 0; i < realHidPacketsHex.Length; i++)
+            {
+                Assert.True(DataHelper.TryParseHex(realHidPacketsHex[i], out var bytes, out _));
+                var frames = framer.Feed(bytes, 1000 + i, "hid-1");
+                foreach (var frame in frames)
+                {
+                    Assert.True(parser.TryParse(frame, out var parsed));
+                    Assert.NotNull(parsed);
+                    Assert.True(parsed!.IsValid);
+                    parsedRecords.Add(parsed);
+
+                    var idField = parsed.Fields.First(f => f.Key == "log.id");
+                    decodedIds.Add((int)idField.NumberValue!.Value);
+                }
+            }
+
+            // 9 包真实抓包应无缝跨包重组出 0xD75D ~ 0xD76F 共 19 条连续日志记录，一条不丢。
+            Assert.Equal(19, decodedIds.Count);
+            for (var k = 0; k < 19; k++)
+            {
+                Assert.Equal(0xD75D + k, decodedIds[k]);
+            }
+
+            // 核对首条记录 0xD75D 的关键字段：ms=556, lvl=DEBUG_EX(9), size=4, tag=0x0808, fmtAddr=4C240080。
+            var firstMap = parsedRecords[0].Fields.ToDictionary(f => f.Key);
+            Assert.Equal(556, firstMap["log.ms"].NumberValue);
+            Assert.Equal("DEBUG_EX", firstMap["log.lvl"].DisplayValue);
+            Assert.Equal(4, firstMap["log.size"].NumberValue);
+            Assert.Equal(0x0808, firstMap["log.tag"].NumberValue);
+            Assert.Equal("4C240080", firstMap["log.fmtAddr"].DisplayValue);
         }
     }
 }
