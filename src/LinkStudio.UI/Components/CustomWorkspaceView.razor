@@ -22,23 +22,12 @@
                 <h2 class="ls-ws-title">@Workspace.Name</h2>
             }
 
-            <div class="ls-ws-source-switch" role="group" aria-label="画板数据来源">
-                <button type="button"
-                        class="ls-ws-source-btn @(Workspace.Source.Mode == WorkspaceSourceMode.FollowTerminal ? "is-active" : string.Empty)"
-                        @onclick="() => SetSourceModeAsync(WorkspaceSourceMode.FollowTerminal)">
-                    跟随终端
-                </button>
-                <button type="button"
-                        class="ls-ws-source-btn @(Workspace.Source.Mode == WorkspaceSourceMode.DedicatedSerial ? "is-active" : string.Empty)"
-                        @onclick="() => SetSourceModeAsync(WorkspaceSourceMode.DedicatedSerial)">
-                    独立串口
-                </button>
-                <button type="button"
-                        class="ls-ws-source-btn @(Workspace.Source.Mode == WorkspaceSourceMode.DedicatedHid ? "is-active" : string.Empty)"
-                        @onclick="() => SetSourceModeAsync(WorkspaceSourceMode.DedicatedHid)">
-                    独立 HID
-                </button>
-            </div>
+            <LinkSelect TValue="WorkspaceSourceMode"
+                        Options="_sourceModeOptions"
+                        Value="Workspace.Source.Mode"
+                        ValueChanged="SetSourceModeAsync"
+                        CssClass="ls-mode-select"
+                        AriaLabel="画板数据来源" />
 
             @if (Workspace.Source.Mode == WorkspaceSourceMode.FollowTerminal)
             {
@@ -121,50 +110,6 @@
         </div>
 
         <div class="ls-topbar-group ls-topbar-right">
-            <!-- 添加组件下拉菜单 -->
-            <div class="ls-ws-add-wrap">
-                <button type="button"
-                        class="ls-btn-subtle is-accent"
-                        @onclick="() => _isAddMenuOpen = !_isAddMenuOpen">
-                    + 添加组件
-                </button>
-
-                @if (_isAddMenuOpen)
-                {
-                    <div class="ls-menu-backdrop" @onclick="() => _isAddMenuOpen = false"></div>
-                    <div class="ls-ws-add-menu" role="menu" aria-label="选择要添加的组件">
-                        <button type="button" class="ls-combobox-option" @onclick="() => AddWidgetAsync(WidgetKind.Waveform)">
-                            <span>实时波形图</span>
-                            <span class="ls-suggest-val">整行</span>
-                        </button>
-                        <button type="button" class="ls-combobox-option" @onclick="() => AddWidgetAsync(WidgetKind.KpiCard)">
-                            <span>数据指标组</span>
-                            <span class="ls-suggest-val">多字段小格</span>
-                        </button>
-                        <button type="button" class="ls-combobox-option" @onclick="() => AddWidgetAsync(WidgetKind.Skyplot)">
-                            <span>GNSS 天空图</span>
-                            <span class="ls-suggest-val">半宽</span>
-                        </button>
-                        <button type="button" class="ls-combobox-option" @onclick="() => AddWidgetAsync(WidgetKind.SatelliteSnr)">
-                            <span>卫星载噪比</span>
-                            <span class="ls-suggest-val">半宽</span>
-                        </button>
-                        <button type="button" class="ls-combobox-option" @onclick="() => AddWidgetAsync(WidgetKind.FieldTable)">
-                            <span>实时字段表</span>
-                            <span class="ls-suggest-val">半宽</span>
-                        </button>
-                        <button type="button" class="ls-combobox-option" @onclick="() => AddWidgetAsync(WidgetKind.LogTable)">
-                            <span>自定义日志表</span>
-                            <span class="ls-suggest-val">表头+着色</span>
-                        </button>
-                        <button type="button" class="ls-combobox-option" @onclick="() => AddWidgetAsync(WidgetKind.CommandDeck)">
-                            <span>快捷指令组</span>
-                            <span class="ls-suggest-val">收发闭环</span>
-                        </button>
-                    </div>
-                }
-            </div>
-
             @{
                 var enabledRuleCount = Workspace.ProtocolRules.Count(r => r.Enabled);
             }
@@ -176,29 +121,41 @@
             </button>
 
             <button type="button"
-                    class="ls-pill-toggle @(_isEditing ? "is-active" : string.Empty)"
-                    @onclick="() => _isEditing = !_isEditing">
-                @(_isEditing ? "完成编辑" : "编辑布局")
-            </button>
-
-            <button type="button"
                     class="ls-btn-subtle"
                     title="将当前画板导出为 .lw / .json 文件"
                     @onclick="ExportWorkspaceAsync">
                 @(_exportToast ?? "导出")
             </button>
 
-            @if (_isEditing)
-            {
-                <button type="button"
-                        class="ls-btn-subtle ls-btn-danger"
-                        title="删除该自定义画板"
-                        @onclick="() => OnDeleteWorkspace.InvokeAsync(Workspace.Id)">
-                    删除画板
-                </button>
-            }
+            <button type="button"
+                    class="ls-pill-toggle @(_isEditing ? "is-active" : string.Empty)"
+                    @onclick="ToggleEditLayout">
+                @(_isEditing ? "完成编辑" : "编辑布局")
+            </button>
         </div>
     </header>
+
+    @if (_isEditing)
+    {
+        <div class="ls-ws-editbar" role="toolbar" aria-label="布局编辑工具条">
+            <div class="ls-ws-editbar-left">
+                <span class="ls-ws-editbar-label">添加组件</span>
+                <button type="button" class="ls-ws-edit-chip" @onclick="() => AddWidgetAsync(WidgetKind.Waveform)">+ 波形图</button>
+                <button type="button" class="ls-ws-edit-chip" @onclick="() => AddWidgetAsync(WidgetKind.KpiCard)">+ 指标组</button>
+                <button type="button" class="ls-ws-edit-chip" @onclick="() => AddWidgetAsync(WidgetKind.LogTable)">+ 日志表</button>
+                <button type="button" class="ls-ws-edit-chip" @onclick="() => AddWidgetAsync(WidgetKind.CommandDeck)">+ 指令组</button>
+                <button type="button" class="ls-ws-edit-chip" @onclick="() => AddWidgetAsync(WidgetKind.FieldTable)">+ 字段表</button>
+                <button type="button" class="ls-ws-edit-chip" @onclick="() => AddWidgetAsync(WidgetKind.Skyplot)">+ 天空图</button>
+                <button type="button" class="ls-ws-edit-chip" @onclick="() => AddWidgetAsync(WidgetKind.SatelliteSnr)">+ 载噪比</button>
+            </div>
+            <button type="button"
+                    class="ls-btn-subtle ls-btn-danger"
+                    title="删除该自定义画板"
+                    @onclick="() => OnDeleteWorkspace.InvokeAsync(Workspace.Id)">
+                删除画板
+            </button>
+        </div>
+    }
 
     <div class="ls-custom-ws-body" @ref="_bodyRef">
         @if (Workspace.Widgets.Count == 0)
@@ -254,20 +211,6 @@
                                         }
                                     </div>
 
-                                    <button type="button"
-                                            class="ls-icon-btn ls-icon-btn-sm"
-                                            title="向前移动"
-                                            disabled="@(widgetIndex == 0)"
-                                            @onclick="() => MoveWidgetAsync(widgetIndex, -1)">
-                                        ←
-                                    </button>
-                                    <button type="button"
-                                            class="ls-icon-btn ls-icon-btn-sm"
-                                            title="向后移动"
-                                            disabled="@(widgetIndex == Workspace.Widgets.Count - 1)"
-                                            @onclick="() => MoveWidgetAsync(widgetIndex, 1)">
-                                        →
-                                    </button>
                                     <button type="button"
                                             class="ls-icon-btn ls-icon-btn-sm ls-btn-danger-icon"
                                             title="移除该组件"
@@ -507,7 +450,6 @@
     private bool _isConnectingSource;
     private string? _sourceError;
     private bool _isEditing;
-    private bool _isAddMenuOpen;
     private bool _isProtoDrawerOpen;
     private string? _activeKpiSuggestWidgetId;
     private string? _exportToast;
@@ -541,7 +483,6 @@
         if (!string.Equals(_lastWorkspaceId, Workspace.Id, StringComparison.Ordinal))
         {
             _lastWorkspaceId = Workspace.Id;
-            _isAddMenuOpen = false;
             _isProtoDrawerOpen = false;
             _activeKpiSuggestWidgetId = null;
             _sourceError = null;
@@ -581,6 +522,13 @@
 
         ReloadSnapshots();
     }
+
+    private static readonly IReadOnlyList<LinkSelect<WorkspaceSourceMode>.SelectOption> _sourceModeOptions =
+    [
+        new(WorkspaceSourceMode.FollowTerminal, "跟随终端"),
+        new(WorkspaceSourceMode.DedicatedSerial, "独立串口"),
+        new(WorkspaceSourceMode.DedicatedHid, "独立 HID")
+    ];
 
     private void RefreshSerialPorts()
     {
@@ -829,7 +777,6 @@
 
     private async Task AddWidgetAsync(WidgetKind kind)
     {
-        _isAddMenuOpen = false;
         Workspace.Widgets.Add(WidgetConfig.CreateDefault(kind));
         await OnWorkspaceMutated.InvokeAsync();
     }
@@ -974,6 +921,11 @@
     {
         widget.FieldFilter = filter;
         await OnWorkspaceMutated.InvokeAsync();
+    }
+
+    private void ToggleEditLayout()
+    {
+        _isEditing = !_isEditing;
     }
 
     private async Task ExportWorkspaceAsync()
