@@ -27,32 +27,13 @@
     <!-- 顶部精简连接栏：选串口、波特率、开关与精简显示切换 -->
     <header class="ls-topbar">
         <div class="ls-topbar-group">
-            <div class="ls-segmented" role="group" aria-label="设备模式">
-                <button type="button"
-                        class="ls-seg-btn @(_mode == DeviceMode.Serial ? "is-active" : string.Empty)"
-                        disabled="@(_isConnectedOrBusy)"
-                        @onclick="() => SelectMode(DeviceMode.Serial)">
-                    串口 / CDC
-                </button>
-                <button type="button"
-                        class="ls-seg-btn @(_mode == DeviceMode.UsbHid ? "is-active" : string.Empty)"
-                        disabled="@(_isConnectedOrBusy)"
-                        @onclick="() => SelectMode(DeviceMode.UsbHid)">
-                    USB HID
-                </button>
-                <button type="button"
-                        class="ls-seg-btn @(_mode == DeviceMode.VirtualMcu ? "is-active" : string.Empty)"
-                        disabled="@(_isConnectedOrBusy)"
-                        @onclick="() => SelectMode(DeviceMode.VirtualMcu)">
-                    虚拟 MCU
-                </button>
-                <button type="button"
-                        class="ls-seg-btn @(_mode == DeviceMode.LogReplay ? "is-active" : string.Empty)"
-                        disabled="@(_isConnectedOrBusy)"
-                        @onclick="() => SelectMode(DeviceMode.LogReplay)">
-                    日志回放
-                </button>
-            </div>
+            <LinkSelect TValue="DeviceMode"
+                        Options="_deviceModeOptions"
+                        Value="_mode"
+                        ValueChanged="SelectMode"
+                        Disabled="_isConnectedOrBusy"
+                        CssClass="ls-mode-select"
+                        AriaLabel="通信模式" />
 
             @if (_mode == DeviceMode.Serial)
             {
@@ -799,6 +780,14 @@
         VirtualMcu,
         LogReplay
     }
+
+    private static readonly IReadOnlyList<LinkSelect<DeviceMode>.SelectOption> _deviceModeOptions =
+    [
+        new(DeviceMode.Serial, "串口 / CDC"),
+        new(DeviceMode.UsbHid, "USB HID"),
+        new(DeviceMode.VirtualMcu, "虚拟 MCU"),
+        new(DeviceMode.LogReplay, "日志回放")
+    ];
 
     [Parameter, EditorRequired]
     public WorkbenchSettings Settings { get; set; } = default!;
