@@ -271,23 +271,6 @@
             }
         </div>
 
-        @if (_builtInPresets.Count > 0)
-        {
-            <div class="ls-proto-drawer-toolbar ls-proto-preset-bar">
-                <span class="ls-inline-label">内置 .lp 库：</span>
-                @foreach (var preset in _builtInPresets)
-                {
-                    var presetCopy = preset;
-                    <button type="button"
-                            class="ls-link-btn"
-                            title="@(string.IsNullOrWhiteSpace(presetCopy.Document.Description) ? presetCopy.FileName : $"{presetCopy.FileName} — {presetCopy.Document.Description}")"
-                            @onclick="() => ImportPresetAsync(presetCopy)">
-                        + @presetCopy.Document.Name
-                    </button>
-                }
-            </div>
-        }
-
         @if (!string.IsNullOrEmpty(_ioNotice))
         {
             <div class="ls-sample-result @(_ioNoticeIsError ? "is-bad" : "is-ok") ls-mono" style="margin: 0 16px 8px;">@_ioNotice</div>
@@ -983,7 +966,6 @@
     private int _crcRangeStart;
     private int? _crcRangeEnd;
     private string _crcExpectInput = string.Empty;
-    private IReadOnlyList<ProtocolPresetEntry> _builtInPresets = [];
     private string? _ioNotice;
     private bool _ioNoticeIsError;
     private int _ioNoticeVersion;
@@ -993,15 +975,6 @@
     private string? _jsonEditorNotice;
     private bool _jsonEditorIsError;
     private int _jsonEditorNoticeVersion;
-
-    protected override void OnParametersSet()
-    {
-        if (IsOpen)
-        {
-            // 每次打开协议抽屉时动态刷新 Presets/Protocols/*.lp，确保外部修改无需重启即可生效。
-            _builtInPresets = ProtocolPresetLibrary.LoadAll();
-        }
-    }
 
     private int EnabledRuleCount => Rules.Count(r => r.Enabled);
 
@@ -1094,22 +1067,6 @@
 
         Rules.AddRange(loaded);
         _expandedRuleId = loaded[0].Id;
-        await OnRulesChanged.InvokeAsync();
-    }
-
-    private async Task ImportPresetAsync(ProtocolPresetEntry preset)
-    {
-        _ioNotice = null;
-        var loaded = ProtocolPresetLibrary.LoadPresetRules(preset.FileName);
-        if (loaded.Count == 0)
-        {
-            ShowIoNotice($"未能从 {preset.FileName} 读取有效规则。", isError: true);
-            return;
-        }
-
-        Rules.AddRange(loaded);
-        _expandedRuleId = loaded[0].Id;
-        ShowIoNotice($"已导入预设「{preset.Document.Name}」（{loaded.Count} 条规则）。", isError: false);
         await OnRulesChanged.InvokeAsync();
     }
 
