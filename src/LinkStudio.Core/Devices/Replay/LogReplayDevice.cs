@@ -1,33 +1,66 @@
+using System.Threading.Channels;
 using LinkStudio.Core.Bus;
+using Serilog;
 
 namespace LinkStudio.Core.Devices.Replay
 {
     /// <summary>
     /// 基于历史日志文件的只读回放数据源（实现 ICommunicationDevice）。
-    /// 回放帧直接发布到 RawDataBus，无缝复用与真实串口完全一致的协议解析管线与可视化画板。
+    /// 与 SerialPortDevice / VirtualMcuDevice / UsbHidDevice 保持一致的三 Worker 队列架构：
+    /// 1. CommandWorker 串行处理 Open / Close / Play / Pause / Seek / SetSpeed / SetLoop；
+    /// 2. PlaybackLoop 按帧时间戳节奏读取日志帧并写入有界发布缓冲；
+    /// 3. PublishWorker 按顺序将回放包写入 RawDataBus，隔离慢订阅者背压。
     /// </summary>
-    public sealed class LogReplayDevice : ICommunicationDevice
+    public sealed partial class LogReplayDevice : ICommunicationDevice
     {
+        private const int CommandCapacity = 128;
+        private const int PublishBufferCapacity = 4096;
+
         private readonly IRawDataBus _dataBus;
         private readonly IReadOnlyList<ReplayFrame> _frames;
+        private readonly Channel<LogReplayCommand> _commands;
+        private readonly Channel<PublishItem> _publishBuffer;
+        private readonly Task _commandWorker;
+        private readonly Task _publishWorker;
         private readonly object _stateGate = new();
+        private readonly object _disposeGate = new();
         private readonly SemaphoreSlim _signal = new(0, int.MaxValue);
 
         private CancellationTokenSource? _loopCts;
         private Task? _loopTask;
+        private Task? _disposeTask;
         private int _isOpen;
-        private int _disposed;
+        private int _disposeStarted;
         private bool _isPlaying;
         private bool _loop;
         private double _speed = 1.0;
         private int _currentIndex;
-        private uint _seqNo;
 
         public LogReplayDevice(IRawDataBus dataBus, string displayName, IReadOnlyList<ReplayFrame> frames)
         {
             _dataBus = dataBus ?? throw new ArgumentNullException(nameof(dataBus));
             Name = string.IsNullOrWhiteSpace(displayName) ? "日志回放" : displayName.Trim();
             _frames = frames ?? throw new ArgumentNullException(nameof(frames));
+
+            // 禁用同步延续，避免消费者在调用方线程栈上同步执行。
+            _commands = Channel.CreateBounded<LogReplayCommand>(new BoundedChannelOptions(CommandCapacity)
+            {
+                SingleReader = true,
+                SingleWriter = false,
+                FullMode = BoundedChannelFullMode.Wait,
+                AllowSynchronousContinuations = false
+            });
+
+            _publishBuffer = Channel.CreateBounded<PublishItem>(new BoundedChannelOptions(PublishBufferCapacity)
+            {
+                SingleReader = true,
+                SingleWriter = false,
+                FullMode = BoundedChannelFullMode.Wait,
+                AllowSynchronousContinuations = false
+            });
+
+            _commandWorker = Task.Run(CommandWorkerAsync);
+            _publishWorker = Task.Run(PublishWorkerAsync);
         }
 
         public string Id => "log-replay-1";
@@ -58,62 +91,34 @@ namespace LinkStudio.Core.Devices.Replay
         public bool Loop
         {
             get { lock (_stateGate) { return _loop; } }
-            set { lock (_stateGate) { _loop = value; } }
+            set
+            {
+                if (Volatile.Read(ref _disposeStarted) == 1)
+                {
+                    return;
+                }
+
+                _commands.Writer.TryWrite(new SetLoopLogReplayCommand(value));
+            }
         }
 
         public event Action? ProgressChanged;
 
         public Task OpenAsync(CancellationToken ct = default)
         {
-            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) == 1, this);
+            ThrowIfDisposing();
             ct.ThrowIfCancellationRequested();
 
-            if (Interlocked.CompareExchange(ref _isOpen, 1, 0) == 0)
-            {
-                _loopCts = new CancellationTokenSource();
-                _loopTask = Task.Run(() => PlaybackLoopAsync(_loopCts.Token));
-            }
-
-            return Task.CompletedTask;
+            var completion = CreateCompletion();
+            return EnqueueAndWaitAsync(new OpenLogReplayCommand(completion, ct), completion, ct);
         }
 
-        public async Task CloseAsync()
+        public Task CloseAsync()
         {
-            if (Interlocked.Exchange(ref _isOpen, 0) == 0)
-            {
-                return;
-            }
+            ThrowIfDisposing();
 
-            lock (_stateGate)
-            {
-                _isPlaying = false;
-            }
-
-            var cts = _loopCts;
-            var task = _loopTask;
-            _loopCts = null;
-            _loopTask = null;
-
-            if (cts is not null)
-            {
-                cts.Cancel();
-                SignalLoop();
-            }
-
-            if (task is not null)
-            {
-                try
-                {
-                    await task;
-                }
-                catch (OperationCanceledException)
-                {
-                    // 关闭回放取消循环属于预期行为。
-                }
-            }
-
-            cts?.Dispose();
-            ProgressChanged?.Invoke();
+            var completion = CreateCompletion();
+            return EnqueueAndWaitAsync(new CloseLogReplayCommand(completion), completion, CancellationToken.None);
         }
 
         public Task SendAsync(ReadOnlyMemory<byte> data, CancellationToken ct = default)
@@ -123,164 +128,108 @@ namespace LinkStudio.Core.Devices.Replay
 
         public void Play()
         {
-            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) == 1, this);
-            if (!IsOpen || _frames.Count == 0)
-            {
-                return;
-            }
-
-            lock (_stateGate)
-            {
-                // 如果已经播到末尾，再次点击播放时自动从头开始。
-                if (_currentIndex >= _frames.Count)
-                {
-                    _currentIndex = 0;
-                }
-
-                _isPlaying = true;
-            }
-
-            SignalLoop();
-            ProgressChanged?.Invoke();
+            ThrowIfDisposing();
+            _commands.Writer.TryWrite(new PlayLogReplayCommand());
         }
 
         public void Pause()
         {
-            lock (_stateGate)
-            {
-                _isPlaying = false;
-            }
-
-            SignalLoop();
-            ProgressChanged?.Invoke();
-        }
-
-        public void Seek(int frameIndex)
-        {
-            lock (_stateGate)
-            {
-                _currentIndex = _frames.Count == 0
-                    ? 0
-                    : Math.Clamp(frameIndex, 0, _frames.Count - 1);
-            }
-
-            SignalLoop();
-            ProgressChanged?.Invoke();
-        }
-
-        public void SetSpeed(double speed)
-        {
-            // 0 表示全速瞬间回放；正数表示倍速（0.1x ~ 50x）。
-            var normalized = speed <= 0 ? 0.0 : Math.Clamp(speed, 0.1, 50.0);
-            lock (_stateGate)
-            {
-                _speed = normalized;
-            }
-
-            SignalLoop();
-            ProgressChanged?.Invoke();
-        }
-
-        private void SignalLoop()
-        {
-            if (Volatile.Read(ref _disposed) == 0)
-            {
-                _signal.Release();
-            }
-        }
-
-        private async Task PlaybackLoopAsync(CancellationToken ct)
-        {
-            while (!ct.IsCancellationRequested)
-            {
-                ReplayFrame? frame = null;
-                TimeSpan delay = TimeSpan.Zero;
-                var shouldPauseWait = false;
-
-                lock (_stateGate)
-                {
-                    if (!_isPlaying || _frames.Count == 0)
-                    {
-                        shouldPauseWait = true;
-                    }
-                    else if (_currentIndex >= _frames.Count)
-                    {
-                        if (_loop)
-                        {
-                            _currentIndex = 0;
-                        }
-                        else
-                        {
-                            _isPlaying = false;
-                            shouldPauseWait = true;
-                        }
-                    }
-
-                    if (!shouldPauseWait)
-                    {
-                        var idx = _currentIndex;
-                        frame = _frames[idx];
-                        if (idx > 0 && _speed > 0)
-                        {
-                            var rawGap = frame.Offset - _frames[idx - 1].Offset;
-                            if (rawGap > TimeSpan.Zero)
-                            {
-                                delay = TimeSpan.FromMilliseconds(rawGap.TotalMilliseconds / _speed);
-                            }
-                        }
-
-                        _currentIndex = idx + 1;
-                    }
-                }
-
-                if (shouldPauseWait)
-                {
-                    ProgressChanged?.Invoke();
-                    await _signal.WaitAsync(ct);
-                    continue;
-                }
-
-                if (delay > TimeSpan.Zero)
-                {
-                    // 用 SemaphoreSlim 计时等待替代纯 Task.Delay，这样暂停/调速/拖动进度条能毫秒级响应。
-                    await _signal.WaitAsync(delay, ct);
-                    lock (_stateGate)
-                    {
-                        if (!_isPlaying)
-                        {
-                            // 刚在等待期间被暂停，把序号回退一格避免丢帧。
-                            _currentIndex = Math.Max(0, _currentIndex - 1);
-                            continue;
-                        }
-                    }
-                }
-
-                if (frame is not null)
-                {
-                    var packet = new RawDataPacket(
-                        ChannelId: Id,
-                        ChannelKind: Kind,
-                        Direction: frame.Direction,
-                        TimestampMs: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                        SeqNo: ++_seqNo,
-                        Payload: frame.Payload);
-
-                    await _dataBus.PublishAsync(packet, ct);
-                    ProgressChanged?.Invoke();
-                }
-            }
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) == 1)
+            if (Volatile.Read(ref _disposeStarted) == 1)
             {
                 return;
             }
 
-            await CloseAsync();
-            _signal.Dispose();
-            GC.SuppressFinalize(this);
+            _commands.Writer.TryWrite(new PauseLogReplayCommand());
         }
+
+        public void Seek(int frameIndex)
+        {
+            if (Volatile.Read(ref _disposeStarted) == 1)
+            {
+                return;
+            }
+
+            _commands.Writer.TryWrite(new SeekLogReplayCommand(frameIndex));
+        }
+
+        public void SetSpeed(double speed)
+        {
+            if (Volatile.Read(ref _disposeStarted) == 1)
+            {
+                return;
+            }
+
+            _commands.Writer.TryWrite(new SetSpeedLogReplayCommand(speed));
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Task disposeTask;
+            lock (_disposeGate)
+            {
+                if (_disposeTask is null)
+                {
+                    Volatile.Write(ref _disposeStarted, 1);
+                    _disposeTask = DisposeCoreAsync();
+                }
+
+                disposeTask = _disposeTask;
+            }
+
+            return new ValueTask(disposeTask);
+        }
+
+        private async Task DisposeCoreAsync()
+        {
+            _commands.Writer.TryComplete();
+            try
+            {
+                await _commandWorker.ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                Log.Debug(error, "释放 LogReplayDevice 时 CommandWorker 退出异常");
+            }
+
+            _publishBuffer.Writer.TryComplete();
+            try
+            {
+                await _publishWorker.ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                Log.Debug(error, "释放 LogReplayDevice 时 PublishWorker 退出异常");
+            }
+
+            _signal.Dispose();
+        }
+
+        private async Task EnqueueAndWaitAsync(
+            LogReplayCommand command,
+            TaskCompletionSource completion,
+            CancellationToken ct)
+        {
+            try
+            {
+                await _commands.Writer.WriteAsync(command, ct).ConfigureAwait(false);
+            }
+            catch (ChannelClosedException)
+            {
+                throw new ObjectDisposedException(nameof(LogReplayDevice));
+            }
+
+            await completion.Task.WaitAsync(ct).ConfigureAwait(false);
+        }
+
+        private void ThrowIfDisposing()
+        {
+            if (Volatile.Read(ref _disposeStarted) == 1)
+            {
+                throw new ObjectDisposedException(nameof(LogReplayDevice));
+            }
+        }
+
+        private static TaskCompletionSource CreateCompletion() =>
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 }

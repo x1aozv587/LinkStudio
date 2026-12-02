@@ -51,29 +51,14 @@ namespace LinkStudio.Core.Devices.Hid
     /// 2. ReadLoop 专职从 HidStream 读取输入报告；
     /// 3. PublishWorker 按顺序将收发包写入 RawDataBus，隔离慢订阅者背压。
     /// </summary>
-    public sealed class UsbHidDevice : ICommunicationDevice
+    public sealed partial class UsbHidDevice : ICommunicationDevice
     {
         private const int CommandCapacity = 64;
         private const int PublishBufferCapacity = 4096;
 
-        private abstract record HidCommand(TaskCompletionSource? Completion, CancellationToken CancellationToken);
-        private sealed record OpenHidCommand(TaskCompletionSource Completion, CancellationToken CancellationToken)
-            : HidCommand(Completion, CancellationToken);
-        private sealed record CloseHidCommand(TaskCompletionSource Completion)
-            : HidCommand(Completion, CancellationToken.None);
-        private sealed record SendHidCommand(byte[] Payload, TaskCompletionSource Completion, CancellationToken CancellationToken)
-            : HidCommand(Completion, CancellationToken);
-        private sealed record FaultHidCommand(HidStream FailedStream, Exception Error)
-            : HidCommand(null, CancellationToken.None);
-
-        private readonly record struct PublishItem(
-            RawDataPacket? Packet,
-            TaskCompletionSource? Completion,
-            CancellationToken CancellationToken);
-
         private readonly IRawDataBus _dataBus;
         private readonly HidDeviceConfig _config;
-        private readonly Channel<HidCommand> _commands;
+        private readonly Channel<UsbHidCommand> _commands;
         private readonly Channel<PublishItem> _publishBuffer;
         private readonly Task _commandWorker;
         private readonly Task _publishWorker;
@@ -84,8 +69,6 @@ namespace LinkStudio.Core.Devices.Hid
         private Task? _readLoopTask;
         private int _maxInputReportLength;
         private int _maxOutputReportLength;
-        private uint _txSeqNo;
-        private uint _rxSeqNo;
         private Task? _disposeTask;
         private int _isOpen;
         private int _disposeStarted;
@@ -109,7 +92,7 @@ namespace LinkStudio.Core.Devices.Hid
             Name = string.IsNullOrWhiteSpace(_config.DisplayName) ? "USB HID" : _config.DisplayName;
 
             // 禁用同步延续，避免消费者在调用方线程栈上同步执行。
-            _commands = Channel.CreateBounded<HidCommand>(new BoundedChannelOptions(CommandCapacity)
+            _commands = Channel.CreateBounded<UsbHidCommand>(new BoundedChannelOptions(CommandCapacity)
             {
                 SingleReader = true,
                 SingleWriter = false,
@@ -269,7 +252,7 @@ namespace LinkStudio.Core.Devices.Hid
             ct.ThrowIfCancellationRequested();
 
             var completion = CreateCompletion();
-            return EnqueueAndWaitAsync(new OpenHidCommand(completion, ct), completion, ct);
+            return EnqueueAndWaitAsync(new OpenUsbHidCommand(completion, ct), completion, ct);
         }
 
         public Task CloseAsync()
@@ -277,7 +260,7 @@ namespace LinkStudio.Core.Devices.Hid
             ThrowIfDisposing();
 
             var completion = CreateCompletion();
-            return EnqueueAndWaitAsync(new CloseHidCommand(completion), completion, CancellationToken.None);
+            return EnqueueAndWaitAsync(new CloseUsbHidCommand(completion), completion, CancellationToken.None);
         }
 
         public Task SendAsync(ReadOnlyMemory<byte> data, CancellationToken ct = default)
@@ -286,300 +269,51 @@ namespace LinkStudio.Core.Devices.Hid
             ct.ThrowIfCancellationRequested();
 
             var completion = CreateCompletion();
-            return EnqueueAndWaitAsync(new SendHidCommand(data.ToArray(), completion, ct), completion, ct);
+            return EnqueueAndWaitAsync(new SendUsbHidCommand(data.ToArray(), completion, ct), completion, ct);
         }
 
-        private async Task CommandWorkerAsync()
+        public ValueTask DisposeAsync()
         {
-            Exception? failure = null;
+            Task disposeTask;
+            lock (_disposeGate)
+            {
+                if (_disposeTask is null)
+                {
+                    Volatile.Write(ref _disposeStarted, 1);
+                    _disposeTask = DisposeCoreAsync();
+                }
+
+                disposeTask = _disposeTask;
+            }
+
+            return new ValueTask(disposeTask);
+        }
+
+        private async Task DisposeCoreAsync()
+        {
+            _commands.Writer.TryComplete();
             try
             {
-                await foreach (var command in _commands.Reader.ReadAllAsync().ConfigureAwait(false))
-                {
-                    try
-                    {
-                        switch (command)
-                        {
-                            case OpenHidCommand open:
-                                await HandleOpenAsync(open).ConfigureAwait(false);
-                                break;
-                            case CloseHidCommand close:
-                                await HandleCloseAsync(close).ConfigureAwait(false);
-                                break;
-                            case SendHidCommand send:
-                                await HandleSendAsync(send).ConfigureAwait(false);
-                                break;
-                            case FaultHidCommand fault:
-                                await HandleFaultAsync(fault).ConfigureAwait(false);
-                                break;
-                        }
-                    }
-                    catch (OperationCanceledException) when (command.CancellationToken.IsCancellationRequested)
-                    {
-                        command.Completion?.TrySetCanceled(command.CancellationToken);
-                    }
-                    catch (Exception error)
-                    {
-                        Log.Error(error, "处理 USB HID 命令 {Command} 失败", command.GetType().Name);
-                        command.Completion?.TrySetException(error);
-                    }
-                }
+                await _commandWorker.ConfigureAwait(false);
             }
             catch (Exception error)
             {
-                failure = error;
-                throw;
-            }
-            finally
-            {
-                await CloseInternalAsync().ConfigureAwait(false);
-                Volatile.Write(ref _isOpen, 0);
-                DrainPendingCommands(failure);
-            }
-        }
-
-        private async Task HandleOpenAsync(OpenHidCommand command)
-        {
-            command.CancellationToken.ThrowIfCancellationRequested();
-            if (Volatile.Read(ref _disposeStarted) == 1)
-            {
-                command.Completion?.TrySetException(new ObjectDisposedException(nameof(UsbHidDevice)));
-                return;
+                Log.Debug(error, "释放 UsbHidDevice 时 CommandWorker 退出异常");
             }
 
-            if (string.IsNullOrWhiteSpace(_config.DevicePath))
-            {
-                throw new InvalidOperationException("请先选择一个 USB HID 设备。");
-            }
-
-            await CloseInternalAsync().ConfigureAwait(false);
-            Volatile.Write(ref _isOpen, 0);
-
-            var matched = DeviceList.Local.GetHidDevices()
-                .FirstOrDefault(d => string.Equals(d.DevicePath, _config.DevicePath, StringComparison.OrdinalIgnoreCase));
-            if (matched is null)
-            {
-                throw new InvalidOperationException("未找到指定的 USB HID 设备，请刷新设备列表后重试。");
-            }
-
-            if (!matched.TryOpen(out var stream) || stream is null)
-            {
-                throw new InvalidOperationException("无法打开该 USB HID 设备（可能已被其他程序独占占用）。");
-            }
-
-            // 使用 500ms 读超时而非 Infinite，确保关闭窗口或取消令牌时读取线程能及时退出并释放 HID 句柄。
-            stream.ReadTimeout = 500;
-            stream.WriteTimeout = 2000;
-
-            _stream = stream;
-            _maxInputReportLength = matched.GetMaxInputReportLength();
-            _maxOutputReportLength = matched.GetMaxOutputReportLength();
-            if (string.IsNullOrWhiteSpace(_config.DisplayName))
-            {
-                var prod = TryReadString(() => matched.GetProductName());
-                Name = $"{matched.VendorID:X4}:{matched.ProductID:X4} · {(string.IsNullOrWhiteSpace(prod) ? "USB HID" : prod)}";
-            }
-
-            _readCts = new CancellationTokenSource();
-            Volatile.Write(ref _isOpen, 1);
-            if (_maxInputReportLength > 0)
-            {
-                _readLoopTask = Task.Run(() => ReadLoopAsync(stream, _maxInputReportLength, _readCts.Token));
-            }
-
-            command.Completion?.TrySetResult();
-            Log.Information("USB HID 设备 {DeviceName} 打开成功 (In={InLen}B, Out={OutLen}B)", Name, _maxInputReportLength, _maxOutputReportLength);
-        }
-
-        private async Task HandleCloseAsync(CloseHidCommand command)
-        {
-            await CloseInternalAsync().ConfigureAwait(false);
-            Volatile.Write(ref _isOpen, 0);
-
-            // 空包作为冲刷标记，确保此前已入队的收发包先完成发布。
-            await _publishBuffer.Writer.WriteAsync(
-                new PublishItem(null, command.Completion, CancellationToken.None)).ConfigureAwait(false);
-            Log.Information("USB HID 设备 {DeviceName} 已关闭", Name);
-        }
-
-        private async Task HandleSendAsync(SendHidCommand command)
-        {
-            command.CancellationToken.ThrowIfCancellationRequested();
-            var stream = _stream;
-            if (Volatile.Read(ref _isOpen) == 0 || stream is null)
-            {
-                throw new InvalidOperationException("USB HID 设备尚未打开。");
-            }
-
-            if (_maxOutputReportLength < 2)
-            {
-                throw new InvalidOperationException("该 USB HID 设备不支持输出报告（MaxOutputReportLength < 2）。");
-            }
-
-            var reports = BuildOutputReports(command.Payload, _maxOutputReportLength, _config.ReportId);
-            for (var i = 0; i < reports.Count; i++)
-            {
-                await stream.WriteAsync(reports[i], 0, reports[i].Length, command.CancellationToken).ConfigureAwait(false);
-            }
-
-            var seq = Interlocked.Increment(ref _txSeqNo);
-            var packet = new RawDataPacket(
-                Id,
-                Kind,
-                PacketDirection.Tx,
-                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                seq,
-                command.Payload,
-                null);
-
-            await _publishBuffer.Writer.WriteAsync(
-                new PublishItem(packet, command.Completion, command.CancellationToken),
-                command.CancellationToken).ConfigureAwait(false);
-        }
-
-        private async Task HandleFaultAsync(FaultHidCommand fault)
-        {
-            // 忽略过期流上报的故障事件。
-            if (!ReferenceEquals(_stream, fault.FailedStream))
-            {
-                return;
-            }
-
-            await CloseInternalAsync().ConfigureAwait(false);
-            Volatile.Write(ref _isOpen, 0);
-            Faulted?.Invoke(this, fault.Error);
-        }
-
-        private async Task ReadLoopAsync(HidStream stream, int reportLength, CancellationToken ct)
-        {
-            var buffer = new byte[reportLength];
+            _publishBuffer.Writer.TryComplete();
             try
             {
-                while (!ct.IsCancellationRequested)
-                {
-                    int bytesRead;
-                    try
-                    {
-                        bytesRead = await stream.ReadAsync(buffer, 0, buffer.Length, ct).ConfigureAwait(false);
-                    }
-                    catch (TimeoutException)
-                    {
-                        // 正常轮询超时，回到循环顶部检查取消令牌。
-                        continue;
-                    }
-
-                    if (bytesRead <= 0)
-                    {
-                        continue;
-                    }
-
-                    var payload = ExtractInputPayload(
-                        buffer,
-                        bytesRead,
-                        _config.StripLeadingReportId,
-                        _config.TrimTrailingZeros);
-                    if (payload.Length == 0)
-                    {
-                        continue;
-                    }
-
-                    var seq = Interlocked.Increment(ref _rxSeqNo);
-                    var packet = new RawDataPacket(
-                        Id,
-                        Kind,
-                        PacketDirection.Rx,
-                        DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                        seq,
-                        payload,
-                        null);
-
-                    // 写入有界发布缓冲，由 PublishWorker 顺序推送到 RawDataBus，隔离慢订阅者背压。
-                    await _publishBuffer.Writer.WriteAsync(
-                        new PublishItem(packet, null, ct), ct).ConfigureAwait(false);
-                }
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                // 正常关闭连接。
-            }
-            catch (ObjectDisposedException) when (ct.IsCancellationRequested)
-            {
-                // 正常关闭流引起的异常。
+                await _publishWorker.ConfigureAwait(false);
             }
             catch (Exception error)
             {
-                Log.Warning(error, "USB HID 读取循环异常断开: {DeviceName}", Name);
-                _commands.Writer.TryWrite(new FaultHidCommand(stream, error));
+                Log.Debug(error, "释放 UsbHidDevice 时 PublishWorker 退出异常");
             }
-        }
-
-        private async Task PublishWorkerAsync()
-        {
-            await foreach (var item in _publishBuffer.Reader.ReadAllAsync().ConfigureAwait(false))
-            {
-                if (item.Packet is null)
-                {
-                    item.Completion?.TrySetResult();
-                    continue;
-                }
-
-                try
-                {
-                    await _dataBus.PublishAsync(item.Packet.Value, item.CancellationToken).ConfigureAwait(false);
-                    item.Completion?.TrySetResult();
-                }
-                catch (OperationCanceledException) when (item.CancellationToken.IsCancellationRequested)
-                {
-                    item.Completion?.TrySetCanceled(item.CancellationToken);
-                }
-                catch (Exception error)
-                {
-                    Log.Error(error, "发布 USB HID 数据包到 RawDataBus 失败");
-                    item.Completion?.TrySetException(error);
-                }
-            }
-        }
-
-        private async Task CloseInternalAsync()
-        {
-            if (_readCts is not null)
-            {
-                await _readCts.CancelAsync().ConfigureAwait(false);
-            }
-
-            if (_stream is not null)
-            {
-                try
-                {
-                    _stream.Close();
-                    _stream.Dispose();
-                }
-                catch (Exception error)
-                {
-                    Log.Debug(error, "关闭 HidStream 时发生异常");
-                }
-                _stream = null;
-            }
-
-            if (_readLoopTask is not null)
-            {
-                try
-                {
-                    await _readLoopTask.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
-                }
-                catch (Exception error)
-                {
-                    Log.Debug(error, "等待 HID 读取循环结束超时");
-                }
-                _readLoopTask = null;
-            }
-
-            _readCts?.Dispose();
-            _readCts = null;
         }
 
         private async Task EnqueueAndWaitAsync(
-            HidCommand command,
+            UsbHidCommand command,
             TaskCompletionSource completion,
             CancellationToken ct)
         {
@@ -593,15 +327,6 @@ namespace LinkStudio.Core.Devices.Hid
             }
 
             await completion.Task.WaitAsync(ct).ConfigureAwait(false);
-        }
-
-        private void DrainPendingCommands(Exception? failure)
-        {
-            var ex = failure ?? new ObjectDisposedException(nameof(UsbHidDevice));
-            while (_commands.Reader.TryRead(out var pending))
-            {
-                pending.Completion?.TrySetException(ex);
-            }
         }
 
         private void ThrowIfDisposing()
@@ -661,46 +386,6 @@ namespace LinkStudio.Core.Devices.Hid
             catch
             {
                 return string.Empty;
-            }
-        }
-
-        public ValueTask DisposeAsync()
-        {
-            Task disposeTask;
-            lock (_disposeGate)
-            {
-                if (_disposeTask is null)
-                {
-                    Volatile.Write(ref _disposeStarted, 1);
-                    _disposeTask = DisposeCoreAsync();
-                }
-
-                disposeTask = _disposeTask;
-            }
-
-            return new ValueTask(disposeTask);
-        }
-
-        private async Task DisposeCoreAsync()
-        {
-            _commands.Writer.TryComplete();
-            try
-            {
-                await _commandWorker.ConfigureAwait(false);
-            }
-            catch (Exception error)
-            {
-                Log.Debug(error, "释放 UsbHidDevice 时 CommandWorker 退出异常");
-            }
-
-            _publishBuffer.Writer.TryComplete();
-            try
-            {
-                await _publishWorker.ConfigureAwait(false);
-            }
-            catch (Exception error)
-            {
-                Log.Debug(error, "释放 UsbHidDevice 时 PublishWorker 退出异常");
             }
         }
     }
