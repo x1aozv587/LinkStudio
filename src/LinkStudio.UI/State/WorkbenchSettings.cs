@@ -63,6 +63,8 @@ namespace LinkStudio.UI.State
         public StopBits StopBits { get; set; } = StopBits.One;
         public Parity Parity { get; set; } = Parity.None;
         public Handshake FlowControl { get; set; } = Handshake.None;
+        public bool DtrEnable { get; set; } = true;
+        public bool RtsEnable { get; set; } = true;
 
         // 串口终端显示与列控制
         public int FontSizePx { get; set; } = 16;
@@ -141,7 +143,9 @@ namespace LinkStudio.UI.State
                 DataBits = Serial.DataBits,
                 StopBits = Serial.StopBits,
                 Parity = Serial.Parity,
-                FlowControl = Serial.FlowControl
+                FlowControl = Serial.FlowControl,
+                DtrEnable = Serial.DtrEnable,
+                RtsEnable = Serial.RtsEnable
             };
         }
 
@@ -188,6 +192,8 @@ namespace LinkStudio.UI.State
             Serial.StopBits = source.Connection.StopBits;
             Serial.Parity = source.Connection.Parity;
             Serial.FlowControl = source.Connection.FlowControl;
+            Serial.DtrEnable = source.Connection.DtrEnable;
+            Serial.RtsEnable = source.Connection.RtsEnable;
 
             Serial.FontSizePx = Math.Clamp(source.Receive.FontSize, InputMinFontSize, InputMaxFontSize);
             if (Enum.TryParse<TerminalDisplayMode>(source.Receive.DisplayMode, ignoreCase: true, out var displayMode))
@@ -252,7 +258,9 @@ namespace LinkStudio.UI.State
                     DataBits = Serial.DataBits,
                     StopBits = Serial.StopBits,
                     Parity = Serial.Parity,
-                    FlowControl = Serial.FlowControl
+                    FlowControl = Serial.FlowControl,
+                    DtrEnable = Serial.DtrEnable,
+                    RtsEnable = Serial.RtsEnable
                 },
                 Receive = new ReceiveConfig
                 {
