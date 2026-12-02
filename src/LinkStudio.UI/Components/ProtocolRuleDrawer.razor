@@ -1,7 +1,10 @@
 @using System.Globalization
+@using System.Text
 @using LinkStudio.Core.Helper
 @using LinkStudio.Core.Protocols
 @using LinkStudio.Core.Protocols.Custom
+@using LinkStudio.UI.Services
+@using Microsoft.JSInterop
 
 @if (IsOpen)
 {
@@ -186,9 +189,9 @@
                 <section class="ls-guide-card">
                     <h4>3. 多条规则与画板如何联动？</h4>
                     <ul class="ls-guide-steps">
-                        <li><strong>并行生效</strong>：所有左侧开关打开（<code>生效中</code>）的规则会同时运行，并与内置 <code>JSON</code> / <code>NMEA</code> 解析自动合并到同一帧，不会互相覆盖。</li>
-                        <li><strong>按需停用</strong>：只想看某一套协议时，直接关掉其他规则左侧开关即可，无需删除。</li>
-                        <li><strong>全画板共享</strong>：解析出的字段名可直接填进本画板的「数据指标」「实时波形」「自定义日志表」；其中波形仅绘制数值字段，文本与 HEX 可在指标和日志表中展示。</li>
+                        <li><strong>按需生效</strong>：所有协议（包括 <code>JSON</code>、<code>NMEA</code>、文本分隔、正则、二进制帧）均以 <code>.lp</code> 规则形式显式管理；空白画板默认不挂载任何内置协议，零冗余开销。</li>
+                        <li><strong>内置 <code>.lp</code> 预设库</strong>：程序目录下的 <code>Presets/Protocols/*.lp</code> 会自动扫描展示，修改或新增 <code>.lp</code> 文件即可免编译扩展默认协议。</li>
+                        <li><strong>独立导入导出</strong>：可将单条或整套规则导出为 <code>.lp</code> 文件，像画板 <code>.lw</code> 一样单独分享给同事导入。</li>
                         <li><strong>快速验证</strong>：编辑规则时，点击「最近终端原始数据」里的任意一行即可一键试解析，立刻看到产出结果。</li>
                     </ul>
                 </section>
@@ -212,9 +215,34 @@
             <button type="button" class="ls-btn-subtle is-accent" @onclick="() => AddRuleAsync(CustomProtocolKind.TextDelimited)">+ 文本分隔</button>
             <button type="button" class="ls-btn-subtle" @onclick="() => AddRuleAsync(CustomProtocolKind.RegexExtract)">+ 正则提取</button>
             <button type="button" class="ls-btn-subtle" @onclick="() => AddRuleAsync(CustomProtocolKind.BinaryFrame)">+ 二进制帧</button>
-            <button type="button" class="ls-link-btn" @onclick="AddLoraExampleAsync">LoRa 示例</button>
-            <button type="button" class="ls-link-btn" @onclick="AddBinaryExampleAsync">二进制示例</button>
+            <button type="button" class="ls-btn-subtle" title="从本地导入 .lp / .json 协议文件" @onclick="ImportProtocolFileAsync">导入 .lp</button>
+            @if (Rules.Count > 0)
+            {
+                <button type="button" class="ls-btn-subtle" title="将当前画板的全部协议规则导出为 .lp 文件" @onclick="ExportAllRulesAsync">导出全部 .lp</button>
+            }
         </div>
+
+        @if (_builtInPresets.Count > 0)
+        {
+            <div class="ls-proto-drawer-toolbar ls-proto-preset-bar">
+                <span class="ls-inline-label">内置 .lp 库：</span>
+                @foreach (var preset in _builtInPresets)
+                {
+                    var presetCopy = preset;
+                    <button type="button"
+                            class="ls-link-btn"
+                            title="@(string.IsNullOrWhiteSpace(presetCopy.Document.Description) ? presetCopy.FileName : $"{presetCopy.FileName} — {presetCopy.Document.Description}")"
+                            @onclick="() => ImportPresetAsync(presetCopy)">
+                        + @presetCopy.Document.Name
+                    </button>
+                }
+            </div>
+        }
+
+        @if (!string.IsNullOrEmpty(_ioNotice))
+        {
+            <div class="ls-sample-result @(_ioNoticeIsError ? "is-bad" : "is-ok") ls-mono" style="margin: 0 16px 8px;">@_ioNotice</div>
+        }
 
         <div class="ls-drawer-body ls-proto-drawer-body">
             @if (Rules.Count == 0)
@@ -250,6 +278,13 @@
                             </span>
 
                             <span class="ls-badge-muted">@GetKindLabel(rule.Kind)</span>
+
+                            <button type="button"
+                                    class="ls-btn-subtle"
+                                    title="将此条规则单独导出为 .lp 文件"
+                                    @onclick="() => ExportSingleRuleAsync(rule)">
+                                导出
+                            </button>
 
                             <button type="button"
                                     class="ls-btn-subtle"
@@ -546,6 +581,44 @@
                                                @oninput="e => MutateAsync(() => rule.RegexPattern = e.Value?.ToString() ?? string.Empty)" />
                                     </label>
                                 }
+                                else if (rule.Kind == CustomProtocolKind.JsonObject)
+                                {
+                                    <div class="ls-proto-form-grid">
+                                        <label class="ls-proto-field">
+                                            <span>根路径裁剪（可选，如 <code>imu</code> 或 <code>data.sensor</code>）</span>
+                                            <input class="ls-input ls-mono"
+                                                   type="text"
+                                                   placeholder="留空解析整个 JSON 对象"
+                                                   value="@rule.JsonRootPath"
+                                                   @oninput="e => MutateAsync(() => rule.JsonRootPath = e.Value?.ToString() ?? string.Empty)" />
+                                        </label>
+                                        <label class="ls-proto-field">
+                                            <span>输出字段前缀（可选，如 <code>mcu</code>）</span>
+                                            <input class="ls-input ls-mono"
+                                                   type="text"
+                                                   placeholder="留空保持原始键名"
+                                                   value="@rule.JsonKeyPrefix"
+                                                   @oninput="e => MutateAsync(() => rule.JsonKeyPrefix = e.Value?.ToString() ?? string.Empty)" />
+                                        </label>
+                                    </div>
+                                    <label class="ls-preset-check" style="margin-top: 6px;">
+                                        <input type="checkbox"
+                                               checked="@rule.JsonFlattenNested"
+                                               @onchange="e => MutateAsync(() => rule.JsonFlattenNested = e.Value is bool b && b)" />
+                                        <span class="ls-preset-check-label">自动将嵌套 JSON 对象展平为点分字段名（如 <code>imu.ax</code>）</span>
+                                    </label>
+                                }
+                                else if (rule.Kind == CustomProtocolKind.Nmea)
+                                {
+                                    <label class="ls-proto-field">
+                                        <span>允许的 NMEA 语句白名单（逗号分隔，如 <code>GGA, RMC, GSV, GSA</code>；留空解析全部）</span>
+                                        <input class="ls-input ls-mono"
+                                               type="text"
+                                               placeholder="留空表示解析全部支持的 NMEA 0183 语句"
+                                               value="@string.Join(", ", rule.NmeaSentenceTypes)"
+                                               @oninput="e => UpdateNmeaSentenceTypesAsync(rule, e)" />
+                                    </label>
+                                }
                                 else if (rule.Kind == CustomProtocolKind.BinaryFrame)
                                 {
                                     <div class="ls-proto-form-grid">
@@ -754,6 +827,12 @@
     [Inject]
     private TerminalSessionHub SessionHub { get; set; } = default!;
 
+    [Inject]
+    private IFilePickerService FilePicker { get; set; } = default!;
+
+    [Inject]
+    private IJSRuntime JS { get; set; } = default!;
+
     [Parameter]
     public TerminalSessionHub? ActiveHub { get; set; }
 
@@ -779,6 +858,18 @@
     private int _crcRangeStart;
     private int? _crcRangeEnd;
     private string _crcExpectInput = string.Empty;
+    private IReadOnlyList<ProtocolPresetEntry> _builtInPresets = [];
+    private string? _ioNotice;
+    private bool _ioNoticeIsError;
+
+    protected override void OnParametersSet()
+    {
+        if (IsOpen)
+        {
+            // 每次打开协议抽屉时动态刷新 Presets/Protocols/*.lp，确保外部修改无需重启即可生效。
+            _builtInPresets = ProtocolPresetLibrary.LoadAll();
+        }
+    }
 
     private int EnabledRuleCount => Rules.Count(r => r.Enabled);
 
@@ -849,19 +940,152 @@
 
     private async Task AddLoraExampleAsync()
     {
-        var rule = CustomProtocolRule.CreateLoraAtExample();
-        Rules.Add(rule);
-        _expandedRuleId = rule.Id;
+        var loaded = ProtocolPresetLibrary.LoadPresetRules("lora-at.lp");
+        if (loaded.Count == 0)
+        {
+            return;
+        }
+
+        Rules.AddRange(loaded);
+        _expandedRuleId = loaded[0].Id;
         _sampleInput = "+LORADATA:-83, -6, 62421E066457, AA5F16EF008301000042621E066457414EC46CE45FDF, 2363";
         await OnRulesChanged.InvokeAsync();
     }
 
     private async Task AddBinaryExampleAsync()
     {
-        var rule = CustomProtocolRule.CreateBinaryPackExample();
-        Rules.Add(rule);
-        _expandedRuleId = rule.Id;
+        var loaded = ProtocolPresetLibrary.LoadPresetRules("binary-pack.lp");
+        if (loaded.Count == 0)
+        {
+            return;
+        }
+
+        Rules.AddRange(loaded);
+        _expandedRuleId = loaded[0].Id;
         await OnRulesChanged.InvokeAsync();
+    }
+
+    private async Task ImportPresetAsync(ProtocolPresetEntry preset)
+    {
+        _ioNotice = null;
+        var loaded = ProtocolPresetLibrary.LoadPresetRules(preset.FileName);
+        if (loaded.Count == 0)
+        {
+            ShowIoNotice($"未能从 {preset.FileName} 读取有效规则。", isError: true);
+            return;
+        }
+
+        Rules.AddRange(loaded);
+        _expandedRuleId = loaded[0].Id;
+        ShowIoNotice($"已导入预设「{preset.Document.Name}」（{loaded.Count} 条规则）。", isError: false);
+        await OnRulesChanged.InvokeAsync();
+    }
+
+    private async Task ImportProtocolFileAsync()
+    {
+        _ioNotice = null;
+        if (!FilePicker.IsSupported)
+        {
+            ShowIoNotice("当前环境不支持本地文件选择器。", isError: true);
+            return;
+        }
+
+        try
+        {
+            var path = await FilePicker.PickFileAsync(
+                "选择要导入的协议文件",
+                "LinkStudio 协议 (*.lp;*.json)|*.lp;*.json|所有文件 (*.*)|*.*");
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return;
+            }
+
+            var content = await File.ReadAllTextAsync(path, Encoding.UTF8);
+            var doc = LinkProtocolFile.TryDeserialize(content, regenerateRuleIds: true);
+            if (doc is null || doc.Rules.Count == 0)
+            {
+                ShowIoNotice("文件格式无效，请确认是合法的 .lp / JSON 协议文件。", isError: true);
+                return;
+            }
+
+            Rules.AddRange(doc.Rules);
+            _expandedRuleId = doc.Rules[0].Id;
+            ShowIoNotice($"已导入「{doc.Name}」（共 {doc.Rules.Count} 条规则）。", isError: false);
+            await OnRulesChanged.InvokeAsync();
+        }
+        catch (Exception error)
+        {
+            ShowIoNotice($"导入失败：{error.Message}", isError: true);
+        }
+    }
+
+    private Task ExportSingleRuleAsync(CustomProtocolRule rule) =>
+        ExportRulesCoreAsync(rule.Name, [rule]);
+
+    private Task ExportAllRulesAsync() =>
+        ExportRulesCoreAsync("protocol-bundle", Rules);
+
+    private async Task ExportRulesCoreAsync(string defaultTitle, IReadOnlyList<CustomProtocolRule> rulesToExport)
+    {
+        _ioNotice = null;
+        if (rulesToExport.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var json = LinkProtocolFile.SerializeRules(defaultTitle, rulesToExport);
+            if (FilePicker.IsSupported)
+            {
+                var safeName = SanitizeFileName(defaultTitle);
+                var targetPath = await FilePicker.PickSaveFileAsync(
+                    "导出协议文件",
+                    "LinkStudio 协议 (*.lp)|*.lp|JSON 文件 (*.json)|*.json|所有文件 (*.*)|*.*",
+                    $"{safeName}{LinkProtocolFile.FileExtension}");
+                if (string.IsNullOrWhiteSpace(targetPath))
+                {
+                    return;
+                }
+
+                await File.WriteAllTextAsync(targetPath, json, Encoding.UTF8);
+                ShowIoNotice($"已导出 {rulesToExport.Count} 条协议规则至 {Path.GetFileName(targetPath)}。", isError: false);
+            }
+            else
+            {
+                await using var jsModule = await JS.InvokeAsync<IJSObjectReference>(
+                    "import", "./_content/LinkStudio.UI/js/workbench.js");
+                await jsModule.InvokeVoidAsync("copyTextToClipboard", json, false);
+                ShowIoNotice("已复制 .lp 协议 JSON 到剪贴板。", isError: false);
+            }
+        }
+        catch (Exception error)
+        {
+            ShowIoNotice($"导出失败：{error.Message}", isError: true);
+        }
+    }
+
+    private Task UpdateNmeaSentenceTypesAsync(CustomProtocolRule rule, ChangeEventArgs e)
+    {
+        var raw = e.Value?.ToString() ?? string.Empty;
+        var items = raw
+            .Split([',', '，', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        return MutateAsync(() => rule.NmeaSentenceTypes = items);
+    }
+
+    private void ShowIoNotice(string message, bool isError)
+    {
+        _ioNotice = message;
+        _ioNoticeIsError = isError;
+    }
+
+    private static string SanitizeFileName(string name)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var cleaned = new string((name ?? string.Empty).Where(c => !invalid.Contains(c)).ToArray()).Trim();
+        return string.IsNullOrWhiteSpace(cleaned) ? "protocol" : cleaned;
     }
 
     private async Task RemoveRuleAsync(string ruleId)
@@ -1218,6 +1442,8 @@
         CustomProtocolKind.TextDelimited => "文本分隔",
         CustomProtocolKind.RegexExtract => "正则提取",
         CustomProtocolKind.BinaryFrame => "二进制帧",
+        CustomProtocolKind.JsonObject => "JSON",
+        CustomProtocolKind.Nmea => "NMEA",
         _ => "自定义"
     };
 }

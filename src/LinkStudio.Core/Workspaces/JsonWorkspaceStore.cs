@@ -6,12 +6,13 @@ using Serilog;
 namespace LinkStudio.Core.Workspaces
 {
     /// <summary>
-    /// 基于本地 JSON 文件（.linkworkspace）的工作空间存储实现。
+    /// 基于本地 JSON 文件（.lw，兼容旧版 .linkworkspace）的工作空间存储实现。
     /// 采用 SemaphoreSlim 串行化 I/O + 临时文件原子替换，防止异常退出损坏工作空间配置。
     /// </summary>
     public sealed class JsonWorkspaceStore : IWorkspaceStore
     {
-        public const string FileExtension = ".linkworkspace";
+        public const string FileExtension = ".lw";
+        public const string LegacyFileExtension = ".linkworkspace";
 
         private static readonly JsonSerializerOptions SerializerOptions = new()
         {
@@ -43,8 +44,12 @@ namespace LinkStudio.Core.Workspaces
                     return [];
                 }
 
-                var files = Directory.GetFiles(DirectoryPath, "*" + FileExtension, SearchOption.TopDirectoryOnly);
+                // 优先读取新版 .lw 文件，同时兼容历史 .linkworkspace 文件并按工作空间 Id 去重。
+                var files = Directory.GetFiles(DirectoryPath, "*" + FileExtension, SearchOption.TopDirectoryOnly)
+                    .Concat(Directory.GetFiles(DirectoryPath, "*" + LegacyFileExtension, SearchOption.TopDirectoryOnly))
+                    .ToArray();
                 var result = new List<WorkspaceDocument>(files.Length);
+                var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
                 foreach (var file in files)
                 {
@@ -55,7 +60,10 @@ namespace LinkStudio.Core.Workspaces
                         var doc = TryDeserialize(json);
                         if (doc is not null)
                         {
-                            result.Add(doc);
+                            if (seenIds.Add(doc.Id))
+                            {
+                                result.Add(doc);
+                            }
                         }
                         else
                         {
@@ -96,12 +104,19 @@ namespace LinkStudio.Core.Workspaces
                 Normalize(document);
                 document.UpdatedAt = DateTimeOffset.UtcNow;
 
-                var filePath = GetFilePath(document.Id);
+                var filePath = GetFilePath(document.Id, FileExtension);
                 var tempPath = filePath + ".tmp";
                 var json = Serialize(document);
 
                 await File.WriteAllTextAsync(tempPath, json, Encoding.UTF8, ct);
                 File.Move(tempPath, filePath, overwrite: true);
+
+                // 新版 .lw 落盘后清理同 Id 的旧版 .linkworkspace 文件，避免磁盘残留双份。
+                var legacyPath = GetFilePath(document.Id, LegacyFileExtension);
+                if (File.Exists(legacyPath))
+                {
+                    File.Delete(legacyPath);
+                }
             }
             finally
             {
@@ -120,10 +135,16 @@ namespace LinkStudio.Core.Workspaces
             await _ioGate.WaitAsync(ct);
             try
             {
-                var filePath = GetFilePath(workspaceId);
+                var filePath = GetFilePath(workspaceId, FileExtension);
                 if (File.Exists(filePath))
                 {
                     File.Delete(filePath);
+                }
+
+                var legacyPath = GetFilePath(workspaceId, LegacyFileExtension);
+                if (File.Exists(legacyPath))
+                {
+                    File.Delete(legacyPath);
                 }
             }
             finally
@@ -164,14 +185,14 @@ namespace LinkStudio.Core.Workspaces
             }
         }
 
-        private string GetFilePath(string workspaceId)
+        private string GetFilePath(string workspaceId, string extension)
         {
             // 仅保留安全文件名字符，防止异常 Id 造成路径穿越或非法文件名。
             var safeChars = workspaceId
                 .Where(c => char.IsLetterOrDigit(c) || c == '-' || c == '_')
                 .ToArray();
             var safeId = safeChars.Length > 0 ? new string(safeChars) : Guid.NewGuid().ToString("N")[..10];
-            return Path.Combine(DirectoryPath, safeId + FileExtension);
+            return Path.Combine(DirectoryPath, safeId + extension);
         }
 
         private static void Normalize(WorkspaceDocument doc)

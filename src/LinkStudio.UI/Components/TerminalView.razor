@@ -1834,19 +1834,12 @@
                     () => Settings.CreateSerialLogOptions());
             }
 
-            // 挂载组合文本协议管线：对同一行并行执行 NMEA / JSON 与用户自定义文本/正则规则，并合并字段到同一帧。
+            // 挂载文本协议管线：完全按当前激活画板所启用的 .lp 规则执行（不再隐式内置 JSON / NMEA）。
             _protocolPipeline = new ProtocolPipeline(
                 bus,
                 device.Id,
                 new LineFramer(),
-                [
-                    new CompositeTextProtocolParser(
-                    [
-                        new NmeaProtocolParser(),
-                        new JsonProtocolParser(),
-                        new CustomTextProtocolParser(() => SessionHub.ActiveCustomRules)
-                    ])
-                ],
+                [new CustomTextProtocolParser(() => SessionHub.ActiveCustomRules)],
                 parsed =>
                 {
                     SessionHub.AddParsedFrame(parsed);

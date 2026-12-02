@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using LinkStudio.Core.Bus;
 using LinkStudio.Core.Helper;
 
 namespace LinkStudio.Core.Protocols.Custom
@@ -22,6 +24,7 @@ namespace LinkStudio.Core.Protocols.Custom
     /// </summary>
     public sealed class CustomTextProtocolParser : IProtocolParser
     {
+        private static readonly NmeaProtocolParser SharedNmeaParser = new();
         private readonly Func<IReadOnlyList<CustomProtocolRule>> _rulesProvider;
 
         public CustomTextProtocolParser(Func<IReadOnlyList<CustomProtocolRule>> rulesProvider)
@@ -71,6 +74,8 @@ namespace LinkStudio.Core.Protocols.Custom
                 {
                     CustomProtocolKind.TextDelimited => TryParseTextDelimited(rule, line, frame.TimestampMs, frame.ChannelId, out candidate),
                     CustomProtocolKind.RegexExtract => TryParseRegex(rule, line, frame.TimestampMs, frame.ChannelId, out candidate),
+                    CustomProtocolKind.JsonObject => TryParseJsonObject(rule, line, frame.TimestampMs, frame.ChannelId, out candidate),
+                    CustomProtocolKind.Nmea => TryParseNmea(rule, frame, out candidate),
                     _ => false
                 };
 
@@ -121,8 +126,171 @@ namespace LinkStudio.Core.Protocols.Custom
             {
                 CustomProtocolKind.TextDelimited => TryParseTextDelimited(rule, trimmed, ts, "sample", out parsed),
                 CustomProtocolKind.RegexExtract => TryParseRegex(rule, trimmed, ts, "sample", out parsed),
+                CustomProtocolKind.JsonObject => TryParseJsonObject(rule, trimmed, ts, "sample", out parsed),
+                CustomProtocolKind.Nmea => TryParseNmea(
+                    rule,
+                    new RawFrame("sample", PacketDirection.Rx, ts, Encoding.UTF8.GetBytes(trimmed)),
+                    out parsed),
                 _ => false
             };
+        }
+
+        private static bool TryParseJsonObject(
+            CustomProtocolRule rule,
+            string line,
+            long timestampMs,
+            string channelId,
+            out ParsedFrame? parsed)
+        {
+            parsed = null;
+            var trimmed = line.Trim();
+            var start = trimmed.IndexOf('{');
+            var end = trimmed.LastIndexOf('}');
+            if (start < 0 || end <= start)
+            {
+                return false;
+            }
+
+            var jsonSlice = trimmed.Substring(start, end - start + 1);
+            try
+            {
+                using var document = JsonDocument.Parse(jsonSlice);
+                var target = document.RootElement;
+                if (target.ValueKind != JsonValueKind.Object)
+                {
+                    return false;
+                }
+
+                // 若 .lp 规则配置了 JsonRootPath（如 "imu" 或 "data.sensor"），则只提取该子节点。
+                if (!string.IsNullOrWhiteSpace(rule.JsonRootPath))
+                {
+                    var segments = rule.JsonRootPath.Split('.', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    foreach (var seg in segments)
+                    {
+                        if (target.ValueKind != JsonValueKind.Object || !target.TryGetProperty(seg, out target))
+                        {
+                            return false;
+                        }
+                    }
+                }
+
+                var fields = new List<ParsedField>();
+                var prefix = rule.JsonKeyPrefix?.Trim() ?? string.Empty;
+                if (target.ValueKind == JsonValueKind.Object)
+                {
+                    FlattenJsonObject(target, prefix, rule.JsonFlattenNested, fields);
+                }
+                else
+                {
+                    var leafKey = string.IsNullOrEmpty(prefix) ? rule.JsonRootPath.Trim() : prefix;
+                    AppendJsonValue(leafKey, target, rule.JsonFlattenNested, fields);
+                }
+
+                if (fields.Count == 0)
+                {
+                    return false;
+                }
+
+                parsed = new ParsedFrame(
+                    ChannelId: channelId,
+                    ProtocolName: string.IsNullOrWhiteSpace(rule.Name) ? "JSON" : rule.Name,
+                    FrameType: "JSON",
+                    TimestampMs: timestampMs,
+                    IsValid: true,
+                    RawText: jsonSlice,
+                    Fields: fields);
+                return true;
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+        }
+
+        private static void FlattenJsonObject(JsonElement element, string prefix, bool flattenNested, List<ParsedField> fields)
+        {
+            foreach (var property in element.EnumerateObject())
+            {
+                var key = string.IsNullOrEmpty(prefix)
+                    ? property.Name
+                    : $"{prefix}.{property.Name}";
+                AppendJsonValue(key, property.Value, flattenNested, fields);
+            }
+        }
+
+        private static void AppendJsonValue(string key, JsonElement value, bool flattenNested, List<ParsedField> fields)
+        {
+            switch (value.ValueKind)
+            {
+                case JsonValueKind.Number:
+                    if (value.TryGetDouble(out var number))
+                    {
+                        fields.Add(ParsedField.Number(key, number));
+                    }
+                    break;
+
+                case JsonValueKind.String:
+                    fields.Add(ParsedField.Text(key, value.GetString() ?? string.Empty));
+                    break;
+
+                case JsonValueKind.True:
+                    fields.Add(ParsedField.Bool(key, true));
+                    break;
+
+                case JsonValueKind.False:
+                    fields.Add(ParsedField.Bool(key, false));
+                    break;
+
+                case JsonValueKind.Null:
+                    fields.Add(ParsedField.Null(key));
+                    break;
+
+                case JsonValueKind.Object:
+                    if (flattenNested)
+                    {
+                        FlattenJsonObject(value, key, flattenNested: true, fields);
+                    }
+                    else
+                    {
+                        fields.Add(ParsedField.Text(key, value.GetRawText()));
+                    }
+                    break;
+
+                case JsonValueKind.Array:
+                    var index = 0;
+                    foreach (var item in value.EnumerateArray())
+                    {
+                        AppendJsonValue($"{key}[{index++}]", item, flattenNested, fields);
+                    }
+                    break;
+            }
+        }
+
+        private static bool TryParseNmea(CustomProtocolRule rule, RawFrame frame, out ParsedFrame? parsed)
+        {
+            parsed = null;
+            if (!SharedNmeaParser.TryParse(frame, out var rawNmea) || rawNmea is null)
+            {
+                return false;
+            }
+
+            if (rule.NmeaSentenceTypes is { Count: > 0 })
+            {
+                var matchedType = rule.NmeaSentenceTypes.Any(t =>
+                    !string.IsNullOrWhiteSpace(t)
+                    && (string.Equals(rawNmea.FrameType, t.Trim(), StringComparison.OrdinalIgnoreCase)
+                        || rawNmea.FrameType.EndsWith(t.Trim(), StringComparison.OrdinalIgnoreCase)));
+                if (!matchedType)
+                {
+                    return false;
+                }
+            }
+
+            parsed = rawNmea with
+            {
+                ProtocolName = string.IsNullOrWhiteSpace(rule.Name) ? "NMEA" : rule.Name
+            };
+            return true;
         }
 
         public static TextSlicePreview PreviewTextDelimited(CustomProtocolRule rule, string? sampleLine)

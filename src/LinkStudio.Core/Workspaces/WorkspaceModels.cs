@@ -270,6 +270,7 @@ namespace LinkStudio.Core.Workspaces
         public static WorkspaceDocument CreateImuTemplate(string? name = null) => new()
         {
             Name = string.IsNullOrWhiteSpace(name) ? "IMU 调试" : name.Trim(),
+            ProtocolRules = ProtocolPresetLibrary.LoadPresetRules("json.lp"),
             Widgets =
             [
                 new WidgetConfig
@@ -292,6 +293,7 @@ namespace LinkStudio.Core.Workspaces
         public static WorkspaceDocument CreateGnssTemplate(string? name = null) => new()
         {
             Name = string.IsNullOrWhiteSpace(name) ? "GNSS 监控" : name.Trim(),
+            ProtocolRules = ProtocolPresetLibrary.LoadPresetRules("nmea.lp"),
             Widgets =
             [
                 new WidgetConfig
@@ -319,7 +321,7 @@ namespace LinkStudio.Core.Workspaces
         public static WorkspaceDocument CreateLoraAtTemplate(string? name = null) => new()
         {
             Name = string.IsNullOrWhiteSpace(name) ? "LoRa AT 监控" : name.Trim(),
-            ProtocolRules = [CustomProtocolRule.CreateLoraAtExample()],
+            ProtocolRules = ProtocolPresetLibrary.LoadPresetRules("lora-at.lp"),
             Widgets =
             [
                 new WidgetConfig
@@ -362,7 +364,7 @@ namespace LinkStudio.Core.Workspaces
         public static WorkspaceDocument CreateBinaryLogTemplate(string? name = null) => new()
         {
             Name = string.IsNullOrWhiteSpace(name) ? "二进制日志助手" : name.Trim(),
-            ProtocolRules = [CustomProtocolRule.CreateBinaryPackExample()],
+            ProtocolRules = ProtocolPresetLibrary.LoadPresetRules("binary-pack.lp"),
             Widgets =
             [
                 new WidgetConfig

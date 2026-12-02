@@ -14,4 +14,9 @@
     <PackageReference Include="System.IO.Ports" Version="8.0.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- 内置 .lp 协议预设文件随构建与发布复制到 Presets/Protocols 目录，支持运行时免编译修改与扩展。 -->
+    <Content Include="Presets\Protocols\*.lp" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

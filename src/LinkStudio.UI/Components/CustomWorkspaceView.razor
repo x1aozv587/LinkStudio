@@ -183,7 +183,7 @@
 
             <button type="button"
                     class="ls-btn-subtle"
-                    title="将当前画板导出为 .linkworkspace / .json 文件"
+                    title="将当前画板导出为 .lw / .json 文件"
                     @onclick="ExportWorkspaceAsync">
                 @(_exportToast ?? "导出")
             </button>
@@ -206,7 +206,7 @@
             <div class="ls-ws-empty">
                 <div class="ls-empty-title">空白画板已就绪</div>
                 <p class="ls-empty-hint">
-                    自由组合下方组件来搭建你的专属调试工具，所有布局与字段绑定都会自动保存为 <code>.linkworkspace</code> 文件。
+                    自由组合下方组件来搭建你的专属调试工具，所有布局与字段绑定都会自动保存为 <code>.lw</code> 文件。
                 </p>
                 <div class="ls-quick-add-row">
                     <button type="button" class="ls-quick-add-btn" @onclick="() => AddWidgetAsync(WidgetKind.Waveform)">+ 实时波形图</button>
@@ -986,8 +986,8 @@
                 var safeName = SanitizeFileName(Workspace.Name);
                 var targetPath = await FilePicker.PickSaveFileAsync(
                     "导出画板配置文件",
-                    "LinkStudio 画板 (*.linkworkspace)|*.linkworkspace|JSON 文件 (*.json)|*.json|所有文件 (*.*)|*.*",
-                    $"{safeName}.linkworkspace");
+                    "LinkStudio 画板 (*.lw)|*.lw|旧版画板 (*.linkworkspace)|*.linkworkspace|JSON 文件 (*.json)|*.json|所有文件 (*.*)|*.*",
+                    $"{safeName}.lw");
                 if (string.IsNullOrWhiteSpace(targetPath))
                 {
                     return;
