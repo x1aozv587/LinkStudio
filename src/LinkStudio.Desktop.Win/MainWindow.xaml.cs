@@ -193,8 +193,10 @@ public partial class MainWindow : Window
     private void SyncWindowStateChrome()
     {
         var isMax = WindowState == WindowState.Maximized;
-        // 无边框最大化时 Windows 会向外扩出约 7px 缩放边框，补齐内边距避免关闭按钮被裁切。
-        RootChromeBorder.Padding = isMax ? new Thickness(7) : new Thickness(0);
+        // 非最大化时左/右/下保留 4px 外框让 WindowChrome 露出缩放命中区（避免被 WebView2 HWND 吞掉）；
+        // 最大化时补齐 7px 系统外扩边框并隐藏 1px 描边。
+        RootChromeBorder.Padding = isMax ? new Thickness(7) : new Thickness(4, 0, 4, 4);
+        RootChromeBorder.BorderThickness = isMax ? new Thickness(0) : new Thickness(1);
         MaximizeButton.Content = isMax ? "\uE923" : "\uE922";
         MaximizeButton.ToolTip = isMax ? "还原" : "最大化";
     }
