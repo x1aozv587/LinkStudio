@@ -88,8 +88,15 @@ namespace LinkStudio.Core.Devices.Serial
                 DataBits = _config.DataBits,
                 StopBits = _config.StopBits,
                 Parity = _config.Parity,
-                Handshake = _config.FlowControl
+                Handshake = _config.FlowControl,
+                DtrEnable = _config.DtrEnable
             };
+
+            // 硬件 RTS/CTS 流控由驱动接管 RTS 引脚，不可手动写 RtsEnable，否则会抛出 InvalidOperationException。
+            if (_config.FlowControl is not (Handshake.RequestToSend or Handshake.RequestToSendXOnXOff))
+            {
+                port.RtsEnable = _config.RtsEnable;
+            }
 
             // 提前订阅，端口刚打开时发生的可读事件也能投递到命令队列。
             port.DataReceived += HandleDataReceived;

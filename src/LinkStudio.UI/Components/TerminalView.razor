@@ -593,6 +593,26 @@
                                     CssClass="ls-drawer-control"
                                     AriaLabel="流控" />
                     </div>
+
+                    <div class="ls-drawer-row">
+                        <span class="ls-drawer-label">拉高 DTR（USB-CDC 建链）</span>
+                        <label class="ls-switch">
+                            <input type="checkbox"
+                                   checked="@Settings.Serial.DtrEnable"
+                                   @onchange="e => UpdateSetting(() => Settings.Serial.DtrEnable = e.Value is bool b && b)" />
+                            <span class="ls-switch-track"></span>
+                        </label>
+                    </div>
+
+                    <div class="ls-drawer-row">
+                        <span class="ls-drawer-label">拉高 RTS</span>
+                        <label class="ls-switch">
+                            <input type="checkbox"
+                                   checked="@Settings.Serial.RtsEnable"
+                                   @onchange="e => UpdateSetting(() => Settings.Serial.RtsEnable = e.Value is bool b && b)" />
+                            <span class="ls-switch-track"></span>
+                        </label>
+                    </div>
                 </div>
 
                 <!-- 1.5 USB HID 参数 -->
