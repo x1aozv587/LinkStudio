@@ -148,6 +148,9 @@ namespace LinkStudio.Core.Protocols.Custom
 
         public string Name { get; set; } = string.Empty;
 
+        // 可选：命中该命令后，将剥离外层包头的纯载荷喂入指定内层规则 Id 进行跨包流式重组与二次解包。
+        public string? ForwardToRuleId { get; set; }
+
         public List<BinaryFieldRule> Fields { get; set; } = [];
     }
 
@@ -189,6 +192,11 @@ namespace LinkStudio.Core.Protocols.Custom
 
         public bool LengthIsBigEndian { get; set; }
 
+        // 可选位域长度提取（如 dbg_log_format_t 的 size 位于 32 位位域的 bit4..15）；LengthBitLength 为 0 时读取完整整字节。
+        public int LengthBitOffset { get; set; }
+
+        public int LengthBitLength { get; set; }
+
         public int PayloadOffset { get; set; } = 6;
 
         public BinaryChecksumKind ChecksumKind { get; set; } = BinaryChecksumKind.Crc16Modbus;
@@ -200,6 +208,17 @@ namespace LinkStudio.Core.Protocols.Custom
         public int ChecksumOffset { get; set; } = 3;
 
         public bool ChecksumIsBigEndian { get; set; }
+
+        // 可选校验计算区间（相对帧起始偏移，左闭右开）；均留空时沿用默认整帧（跳过校验字段自身）。
+        public int? ChecksumStartOffset { get; set; }
+
+        public int? ChecksumEndOffset { get; set; }
+
+        // 标记为 true 表示仅作为外层命令 ForwardToRuleId 转发的内层流规则，不直接扫描原始通道字节流。
+        public bool IsInnerOnly { get; set; }
+
+        // 可选：相对于整帧偏移 0 提取的帧头字段（例如时间戳、序号、位域标志、Tag 等）。
+        public List<BinaryFieldRule> HeaderFields { get; set; } = [];
 
         public List<BinaryCommandRule> CommandRules { get; set; } = [];
 

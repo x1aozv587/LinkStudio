@@ -4883,6 +4883,32 @@ input[type="number"] {
     background: color-mix(in srgb, var(--ls-accent) 10%, var(--ls-bg-surface));
 }
 
+.ls-field-suggest-wrap {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+}
+
+.ls-field-suggest-wrap > .ls-input {
+    width: 100%;
+}
+
+.ls-field-suggest-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    min-width: 210px;
+    max-height: 220px;
+    overflow-y: auto;
+    z-index: 120;
+    padding: 4px;
+    border-radius: 8px;
+    background: var(--ls-bg-surface);
+    border: 1px solid var(--ls-border-strong);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.2);
+}
+
 .ls-proto-preset-bar {
     padding-top: 4px;
     padding-bottom: 8px;
