@@ -131,6 +131,7 @@ namespace LinkStudio.Core.Models
         public double? WindowLeft { get; set; }
         public double? WindowTop { get; set; }
         public bool WindowMaximized { get; set; }
+        public string LastTerminalMode { get; set; } = "Serial";
     }
 
     /// <summary>

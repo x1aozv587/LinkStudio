@@ -46,6 +46,9 @@ namespace LinkStudio.UI.State
         public double? WindowLeft { get; set; }
         public double? WindowTop { get; set; }
         public bool WindowMaximized { get; set; }
+
+        // 记住终端上次停留的设备模式页（Serial / UsbHid / VirtualMcu / LogReplay）
+        public string LastTerminalMode { get; set; } = "Serial";
     }
 
     /// <summary>
@@ -174,6 +177,10 @@ namespace LinkStudio.UI.State
             Studio.WindowLeft = source.Studio.WindowLeft;
             Studio.WindowTop = source.Studio.WindowTop;
             Studio.WindowMaximized = source.Studio.WindowMaximized;
+            if (!string.IsNullOrWhiteSpace(source.Studio.LastTerminalMode))
+            {
+                Studio.LastTerminalMode = source.Studio.LastTerminalMode;
+            }
 
             Serial.LastPortName = source.Connection.PortName ?? string.Empty;
             Serial.DefaultBaudRate = source.Connection.BaudRate > 0 ? source.Connection.BaudRate : 1_000_000;
@@ -235,7 +242,8 @@ namespace LinkStudio.UI.State
                     WindowHeight = Studio.WindowHeight,
                     WindowLeft = Studio.WindowLeft,
                     WindowTop = Studio.WindowTop,
-                    WindowMaximized = Studio.WindowMaximized
+                    WindowMaximized = Studio.WindowMaximized,
+                    LastTerminalMode = Studio.LastTerminalMode
                 },
                 Connection = new SerialPortConfig
                 {

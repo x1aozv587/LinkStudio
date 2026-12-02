@@ -919,6 +919,7 @@
     private string _selectedHidPath = string.Empty;
     private bool _userManuallyClosedHid;
     private bool _hidWaitingRecovery;
+    private bool _hasRestoredInitialMode;
     private string? _terminalToast;
     private CancellationTokenSource? _terminalToastCts;
     private string _baudRateText = "1000000";
@@ -992,6 +993,12 @@
         SessionHub.JumpToEntryRequested += HandleJumpToEntryRequested;
         DeviceChangeMonitor.DevicesChanged += HandleHardwareDevicesChanged;
         RefreshPorts();
+
+        // 若持久化配置在组件初始化前已完成加载，则立即恢复上次停留的终端模式页面。
+        if (!string.Equals(Settings.Studio.LastTerminalMode, nameof(DeviceMode.Serial), StringComparison.OrdinalIgnoreCase))
+        {
+            RestoreModeFromSettings(markRestored: true);
+        }
     }
 
     protected override void OnParametersSet()
@@ -1256,6 +1263,9 @@
                 {
                     _selectedPort = Settings.Serial.LastPortName;
                 }
+
+                // 首次加载完 settings.json 后恢复上次关闭时停留的终端模式页面（仅恢复页面，仅 HID 按开关自动重连）。
+                RestoreModeFromSettings(markRestored: true);
             }
 
             TrimEntriesToLimit();
@@ -1435,6 +1445,41 @@
         _isBaudMenuOpen = false;
     }
 
+    private void RestoreModeFromSettings(bool markRestored)
+    {
+        if (_hasRestoredInitialMode || _isConnectedOrBusy)
+        {
+            return;
+        }
+
+        if (markRestored)
+        {
+            _hasRestoredInitialMode = true;
+        }
+
+        if (!Enum.TryParse<DeviceMode>(Settings.Studio.LastTerminalMode, ignoreCase: true, out var savedMode)
+            || savedMode == _mode)
+        {
+            return;
+        }
+
+        _mode = savedMode;
+        _connectionError = null;
+        if (savedMode == DeviceMode.Serial)
+        {
+            RefreshPorts();
+        }
+        else if (savedMode == DeviceMode.UsbHid)
+        {
+            _userManuallyClosedHid = false;
+            RefreshHidDevices();
+            if (Settings.Serial.HidAutoReconnect)
+            {
+                _ = InvokeAsync(() => TryAutoReconnectHidAsync(isRecovery: false));
+            }
+        }
+    }
+
     private void SelectMode(DeviceMode mode)
     {
         if (_isConnectedOrBusy || _mode == mode)
@@ -1442,6 +1487,7 @@
             return;
         }
 
+        _hasRestoredInitialMode = true;
         _mode = mode;
         _connectionError = null;
         if (mode == DeviceMode.Serial)
@@ -1456,6 +1502,12 @@
             {
                 _ = InvokeAsync(() => TryAutoReconnectHidAsync(isRecovery: false));
             }
+        }
+
+        if (!string.Equals(Settings.Studio.LastTerminalMode, mode.ToString(), StringComparison.OrdinalIgnoreCase))
+        {
+            Settings.Studio.LastTerminalMode = mode.ToString();
+            Settings.NotifyChanged();
         }
     }
 
