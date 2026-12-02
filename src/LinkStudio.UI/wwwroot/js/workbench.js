@@ -577,7 +577,7 @@ export function attachCanvasDragReorder(grid, dotNetRef) {
         if (!ghostEl) {
             return;
         }
-        ghostEl.style.transform = `translate3d(${Math.round(x + 14)}px, ${Math.round(y + 12)}px, 0) rotate(0.8deg)`;
+        ghostEl.style.transform = `translate3d(${Math.round(x + 12)}px, ${Math.round(y - 16)}px, 0)`;
     };
 
     const onPointerDown = (e) => {
@@ -600,12 +600,13 @@ export function attachCanvasDragReorder(grid, dotNetRef) {
         sourceId = cell.dataset.widgetId;
         sourceCell.classList.add("is-dragging");
 
-        // 创建跟随鼠标的悬浮预览卡片，让拖拽过程有清晰直观的视觉反馈。
+        // 轻量毛玻璃小卡片紧贴鼠标跟随，避免克隆大 DOM 造成卡顿不跟手。
         const titleInput = cell.querySelector(".ls-cell-title-input");
         const label = (titleInput && titleInput.value.trim()) || "移动组件";
         ghostEl = document.createElement("div");
-        ghostEl.className = "ls-drag-ghost";
-        ghostEl.textContent = `⋮⋮  ${label}`;
+        ghostEl.className = "ls-drag-ghost-glass";
+        ghostEl.innerHTML = `<span class="ls-drag-ghost-grip">⋮⋮</span><span class="ls-drag-ghost-name"></span>`;
+        ghostEl.querySelector(".ls-drag-ghost-name").textContent = label;
         document.body.appendChild(ghostEl);
         positionGhost(e.clientX, e.clientY);
 
