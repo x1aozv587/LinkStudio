@@ -19,11 +19,13 @@ public partial class MainWindow : Window
 {
     private readonly IFilterWindowService _filterWindowService;
     private readonly IPresetWindowService _presetWindowService;
+    private readonly IDetachedWindowService _detachedWindowService;
     private readonly WindowsDeviceChangeMonitor _deviceChangeMonitor;
     private readonly WorkbenchSettings _workbenchSettings;
     private readonly IAppsSettingsService _settingsService;
     private readonly TerminalSessionHub _sessionHub;
     private readonly WorkspaceChannelManager _workspaceChannels;
+    private readonly WorkspaceStateService _workspaceState;
 
     public MainWindow()
     {
@@ -35,20 +37,24 @@ public partial class MainWindow : Window
         serviceCollection.AddSingleton<IFilePickerService, WindowsFilePickerService>();
         serviceCollection.AddSingleton<IFilterWindowService, WindowsFilterWindowService>();
         serviceCollection.AddSingleton<IPresetWindowService, WindowsPresetWindowService>();
+        serviceCollection.AddSingleton<IDetachedWindowService, WindowsDetachedWindowService>();
         serviceCollection.AddSingleton<IDeviceChangeMonitor>(_deviceChangeMonitor);
         serviceCollection.AddSingleton<IAppsSettingsService>(_ => new AppsSettingsService());
         serviceCollection.AddSingleton<IWorkspaceStore>(_ => new JsonWorkspaceStore());
         serviceCollection.AddSingleton<WorkbenchSettings>();
         serviceCollection.AddSingleton<TerminalSessionHub>();
         serviceCollection.AddSingleton<WorkspaceChannelManager>();
+        serviceCollection.AddSingleton<WorkspaceStateService>();
 
         var serviceProvider = serviceCollection.BuildServiceProvider();
         _filterWindowService = serviceProvider.GetRequiredService<IFilterWindowService>();
         _presetWindowService = serviceProvider.GetRequiredService<IPresetWindowService>();
+        _detachedWindowService = serviceProvider.GetRequiredService<IDetachedWindowService>();
         _workbenchSettings = serviceProvider.GetRequiredService<WorkbenchSettings>();
         _settingsService = serviceProvider.GetRequiredService<IAppsSettingsService>();
         _sessionHub = serviceProvider.GetRequiredService<TerminalSessionHub>();
         _workspaceChannels = serviceProvider.GetRequiredService<WorkspaceChannelManager>();
+        _workspaceState = serviceProvider.GetRequiredService<WorkspaceStateService>();
 
         // 必须在 InitializeComponent() 之前把 DI 容器放入窗口 Resources：
         // XAML 解析器实例化 BlazorWebView 时会立刻查找 {DynamicResource services}。
@@ -68,13 +74,15 @@ public partial class MainWindow : Window
         // 挂载 Win32 WM_DEVICECHANGE 监听，插拔 USB 串口自动刷新列表。
         _deviceChangeMonitor.Attach(this);
 
-        // 主窗口关闭时同步关闭独立子窗口、释放热插拔监听并主动断开主终端及所有画板设备句柄。
+        // 主窗口关闭时同步关闭所有独立子窗口、释放热插拔监听并主动断开主终端及所有画板设备句柄。
         Closed += (_, _) =>
         {
             _workbenchSettings.Changed -= HandleWorkbenchSettingsChanged;
             _filterWindowService.Close();
             _presetWindowService.Close();
+            _detachedWindowService.CloseAll();
             _deviceChangeMonitor.Dispose();
+            _ = _workspaceState.FlushPendingSavesAsync();
             _ = _sessionHub.CloseActiveDeviceAsync();
             _ = _workspaceChannels.DisposeAsync();
         };

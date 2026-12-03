@@ -13,12 +13,14 @@ builder.Services.AddSingleton<IFolderPickerService, UnsupportedFolderPickerServi
 builder.Services.AddSingleton<IFilePickerService, UnsupportedFilePickerService>();
 builder.Services.AddSingleton<IFilterWindowService, UnsupportedFilterWindowService>();
 builder.Services.AddSingleton<IPresetWindowService, UnsupportedPresetWindowService>();
+builder.Services.AddSingleton<IDetachedWindowService, UnsupportedDetachedWindowService>();
 builder.Services.AddSingleton<IDeviceChangeMonitor, UnsupportedDeviceChangeMonitor>();
 builder.Services.AddSingleton<IAppsSettingsService>(_ => new AppsSettingsService());
 builder.Services.AddSingleton<IWorkspaceStore>(_ => new JsonWorkspaceStore());
 builder.Services.AddSingleton<WorkbenchSettings>();
 builder.Services.AddSingleton<TerminalSessionHub>();
 builder.Services.AddSingleton<WorkspaceChannelManager>();
+builder.Services.AddSingleton<WorkspaceStateService>();
 
 var app = builder.Build();
 
@@ -71,6 +73,37 @@ internal sealed class UnsupportedPresetWindowService : IPresetWindowService
     public void OpenOrActivate() { }
 
     public void Close() { }
+}
+
+internal sealed class UnsupportedDetachedWindowService : IDetachedWindowService
+{
+    public bool IsSupported => false;
+
+    public event Action? Changed
+    {
+        add { }
+        remove { }
+    }
+
+    public bool IsWorkspaceDetached(string workspaceId) => false;
+
+    public bool IsWidgetDetached(string workspaceId, string widgetId) => false;
+
+    public void OpenOrActivateWorkspace(string workspaceId, string title) { }
+
+    public void OpenOrActivateWidget(string workspaceId, string widgetId, string title) { }
+
+    public void UpdateWindowTitle(string workspaceId, string? widgetId, string title) { }
+
+    public void CloseWorkspace(string workspaceId) { }
+
+    public void CloseWidget(string workspaceId, string widgetId) { }
+
+    public void CloseWidgetsOfWorkspace(string workspaceId) { }
+
+    public void CloseAllForWorkspace(string workspaceId) { }
+
+    public void CloseAll() { }
 }
 
 /// <summary>

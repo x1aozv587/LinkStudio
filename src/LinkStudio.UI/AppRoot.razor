@@ -24,16 +24,19 @@
             <div class="ls-rail-divider" aria-hidden="true"></div>
 
             <!-- 用户已保存的自定义画板列表 -->
-            @foreach (var ws in _workspaces)
+            @foreach (var ws in WorkspaceState.Workspaces)
             {
                 var wsId = ws.Id;
-                var isSelected = _activePage == AppPage.CustomWorkspace
+                var isDetached = DetachedWindows.IsWorkspaceDetached(ws.Id);
+                var isSelected = !isDetached
+                    && _activePage == AppPage.CustomWorkspace
                     && string.Equals(_activeWorkspaceId, ws.Id, StringComparison.Ordinal);
                 var hasDedicatedConn = ChannelManager.TryGetSession(ws.Id, out var ch) && ch is { IsConnected: true };
+                var titleText = isDetached ? $"{ws.Name}（已在独立窗口打开，点击聚焦）" : ws.Name;
                 <button type="button"
-                        class="ls-rail-btn @(isSelected ? "is-active" : string.Empty)"
-                        title="@ws.Name"
-                        aria-label="@ws.Name"
+                        class="ls-rail-btn @(isSelected ? "is-active" : string.Empty) @(isDetached ? "is-detached" : string.Empty)"
+                        title="@titleText"
+                        aria-label="@titleText"
                         @onclick="() => SelectWorkspace(wsId)">
                     <span class="ls-rail-ws-icon-wrap">
                         <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -44,6 +47,10 @@
                         @if (hasDedicatedConn)
                         {
                             <span class="ls-rail-ws-live-dot" aria-hidden="true"></span>
+                        }
+                        @if (isDetached)
+                        {
+                            <span class="ls-rail-ws-detached-badge" aria-hidden="true">↗</span>
                         }
                     </span>
                     <span class="ls-rail-label ls-rail-ws-label">@ws.Name</span>
@@ -139,13 +146,14 @@
             </div>
         }
 
-        @if (_activePage == AppPage.CustomWorkspace && ActiveWorkspace is not null)
+        @if (_activePage == AppPage.CustomWorkspace && ActiveWorkspace is not null && !DetachedWindows.IsWorkspaceDetached(ActiveWorkspace.Id))
         {
             <div class="ls-pane">
                 <CustomWorkspaceView @key="ActiveWorkspace.Id"
                                      Workspace="ActiveWorkspace"
                                      OnWorkspaceMutated="ScheduleSaveActiveWorkspace"
-                                     OnDeleteWorkspace="DeleteWorkspaceAsync" />
+                                     OnDeleteWorkspace="DeleteWorkspaceAsync"
+                                     OnDetachWorkspace="DetachWorkspace" />
             </div>
         }
 
@@ -240,7 +248,10 @@
     private IWorkspaceStore WorkspaceStore { get; set; } = default!;
 
     [Inject]
-    private TerminalSessionHub SessionHub { get; set; } = default!;
+    private WorkspaceStateService WorkspaceState { get; set; } = default!;
+
+    [Inject]
+    private IDetachedWindowService DetachedWindows { get; set; } = default!;
 
     [Inject]
     private WorkspaceChannelManager ChannelManager { get; set; } = default!;
@@ -251,7 +262,7 @@
     [Inject]
     private WorkbenchSettings _settings { get; set; } = default!;
 
-    private readonly List<WorkspaceDocument> _workspaces = [];
+    private readonly List<string> _workspaceHistory = [];
     private AppPage _activePage = AppPage.Terminal;
     private string? _activeWorkspaceId;
     private bool _isCreateMenuOpen;
@@ -260,21 +271,18 @@
     private string _importJson = string.Empty;
     private string? _importError;
     private CancellationTokenSource? _saveDebounceCts;
-    private CancellationTokenSource? _wsSaveDebounceCts;
-    private WorkspaceDocument? _dirtyWorkspace;
     private bool _lastAppLogEnabled;
     private string _lastAppLogDir = string.Empty;
     private bool _settingsLoaded;
     private bool _disposed;
 
-    private WorkspaceDocument? ActiveWorkspace =>
-        string.IsNullOrEmpty(_activeWorkspaceId)
-            ? null
-            : _workspaces.FirstOrDefault(w => string.Equals(w.Id, _activeWorkspaceId, StringComparison.Ordinal));
+    private WorkspaceDocument? ActiveWorkspace => WorkspaceState.FindById(_activeWorkspaceId);
 
     protected override async Task OnInitializedAsync()
     {
         _settings.Changed += HandleSettingsChanged;
+        WorkspaceState.Changed += HandleWorkspaceStateChanged;
+        DetachedWindows.Changed += HandleDetachedWindowsChanged;
 
         try
         {
@@ -290,40 +298,7 @@
         ApplyAppLoggingIfChanged(force: true);
         _settings.NotifyChanged();
 
-        try
-        {
-            var savedWorkspaces = await WorkspaceStore.LoadAllAsync();
-            _workspaces.Clear();
-            _workspaces.AddRange(savedWorkspaces);
-            SyncAllWorkspaceProtocolRules();
-        }
-        catch (Exception error)
-        {
-            Serilog.Log.Warning(error, "加载自定义工作空间列表失败");
-        }
-    }
-
-    private void SyncAllWorkspaceProtocolRules()
-    {
-        // 合并所有已保存画板的协议规则（当前画板优先排在前面），
-        // 这样切到其他画板或终端时，原画板的协议解析依然持续运行不丢数据。
-        var merged = new List<CustomProtocolRule>();
-        if (ActiveWorkspace is not null)
-        {
-            merged.AddRange(ActiveWorkspace.ProtocolRules);
-        }
-
-        foreach (var ws in _workspaces)
-        {
-            if (ActiveWorkspace is not null && string.Equals(ws.Id, ActiveWorkspace.Id, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            merged.AddRange(ws.ProtocolRules);
-        }
-
-        SessionHub.SetActiveCustomRules(merged);
+        await WorkspaceState.EnsureLoadedAsync();
     }
 
     private void SelectBuiltInPage(AppPage page)
@@ -334,10 +309,156 @@
 
     private void SelectWorkspace(string workspaceId)
     {
+        _isCreateMenuOpen = false;
+        var ws = WorkspaceState.FindById(workspaceId);
+        if (ws is null)
+        {
+            return;
+        }
+
+        // 若该画板已弹出为独立窗口，点击左侧占位图标直接聚焦该独立窗口，不切换主窗口视角。
+        if (DetachedWindows.IsWorkspaceDetached(workspaceId))
+        {
+            DetachedWindows.OpenOrActivateWorkspace(workspaceId, ws.Name);
+            return;
+        }
+
+        RecordWorkspaceVisit(workspaceId);
         _activeWorkspaceId = workspaceId;
         _activePage = AppPage.CustomWorkspace;
-        _isCreateMenuOpen = false;
-        SyncAllWorkspaceProtocolRules();
+        WorkspaceState.SyncAllProtocolRules(workspaceId);
+    }
+
+    private void DetachWorkspace(string workspaceId)
+    {
+        var ws = WorkspaceState.FindById(workspaceId);
+        if (ws is null || !DetachedWindows.IsSupported)
+        {
+            return;
+        }
+
+        if (_activePage == AppPage.CustomWorkspace && string.Equals(_activeWorkspaceId, workspaceId, StringComparison.Ordinal))
+        {
+            SwitchToFallbackAfterDetachOrDelete(workspaceId);
+        }
+
+        DetachedWindows.OpenOrActivateWorkspace(workspaceId, ws.Name);
+    }
+
+    private void SwitchToFallbackAfterDetachOrDelete(string excludedWorkspaceId)
+    {
+        var allWorkspaces = WorkspaceState.Workspaces;
+
+        // 优先切到最近访问过的、仍留在主窗口中的上一个画板。
+        for (var i = _workspaceHistory.Count - 1; i >= 0; i--)
+        {
+            var candidateId = _workspaceHistory[i];
+            if (string.Equals(candidateId, excludedWorkspaceId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (DetachedWindows.IsWorkspaceDetached(candidateId))
+            {
+                continue;
+            }
+
+            if (allWorkspaces.Any(w => string.Equals(w.Id, candidateId, StringComparison.Ordinal)))
+            {
+                _activeWorkspaceId = candidateId;
+                _activePage = AppPage.CustomWorkspace;
+                WorkspaceState.SyncAllProtocolRules(candidateId);
+                return;
+            }
+        }
+
+        // 其次按左侧栏顺序找上一个未弹出的画板；若没有则取任意未弹出的画板。
+        var excludedIdx = -1;
+        for (var i = 0; i < allWorkspaces.Count; i++)
+        {
+            if (string.Equals(allWorkspaces[i].Id, excludedWorkspaceId, StringComparison.Ordinal))
+            {
+                excludedIdx = i;
+                break;
+            }
+        }
+
+        WorkspaceDocument? fallback = null;
+        if (excludedIdx > 0)
+        {
+            for (var i = excludedIdx - 1; i >= 0; i--)
+            {
+                if (!DetachedWindows.IsWorkspaceDetached(allWorkspaces[i].Id))
+                {
+                    fallback = allWorkspaces[i];
+                    break;
+                }
+            }
+        }
+
+        fallback ??= allWorkspaces.FirstOrDefault(w =>
+            !string.Equals(w.Id, excludedWorkspaceId, StringComparison.Ordinal) &&
+            !DetachedWindows.IsWorkspaceDetached(w.Id));
+
+        if (fallback is not null)
+        {
+            _activeWorkspaceId = fallback.Id;
+            _activePage = AppPage.CustomWorkspace;
+            WorkspaceState.SyncAllProtocolRules(fallback.Id);
+        }
+        else
+        {
+            // 主窗口中已无未弹出的画板时，回到主终端。
+            _activeWorkspaceId = null;
+            _activePage = AppPage.Terminal;
+            WorkspaceState.SyncAllProtocolRules();
+        }
+    }
+
+    private void RecordWorkspaceVisit(string workspaceId)
+    {
+        _workspaceHistory.RemoveAll(id => string.Equals(id, workspaceId, StringComparison.Ordinal));
+        _workspaceHistory.Add(workspaceId);
+    }
+
+    private void HandleWorkspaceStateChanged()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(() =>
+        {
+            if (_activePage == AppPage.CustomWorkspace && ActiveWorkspace is null)
+            {
+                SwitchToFallbackAfterDetachOrDelete(_activeWorkspaceId ?? string.Empty);
+            }
+
+            StateHasChanged();
+        });
+    }
+
+    private void HandleDetachedWindowsChanged()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(() =>
+        {
+            // 仅当当前主窗口正在展示的画板被弹出时切走视角；
+            // 当副屏窗口关闭归位时，主窗口视角保持不变。
+            if (_activePage == AppPage.CustomWorkspace &&
+                !string.IsNullOrEmpty(_activeWorkspaceId) &&
+                DetachedWindows.IsWorkspaceDetached(_activeWorkspaceId))
+            {
+                SwitchToFallbackAfterDetachOrDelete(_activeWorkspaceId);
+            }
+
+            StateHasChanged();
+        });
     }
 
     private void ToggleCreateMenu()
@@ -356,19 +477,10 @@
     {
         _isCreateMenuOpen = false;
         _importError = null;
-        _workspaces.Add(doc);
+        RecordWorkspaceVisit(doc.Id);
         _activeWorkspaceId = doc.Id;
         _activePage = AppPage.CustomWorkspace;
-        SyncAllWorkspaceProtocolRules();
-
-        try
-        {
-            await WorkspaceStore.SaveAsync(doc);
-        }
-        catch (Exception error)
-        {
-            Serilog.Log.Error(error, "保存新建工作空间失败");
-        }
+        await WorkspaceState.AddAndSaveAsync(doc);
     }
 
     private void OpenImportModal()
@@ -468,62 +580,19 @@
             return;
         }
 
-        SyncAllWorkspaceProtocolRules();
-        _dirtyWorkspace = current;
-        _wsSaveDebounceCts?.Cancel();
-        _wsSaveDebounceCts?.Dispose();
-        var cts = new CancellationTokenSource();
-        _wsSaveDebounceCts = cts;
-        _ = SaveWorkspaceAfterDelayAsync(current, cts.Token);
-    }
-
-    private async Task SaveWorkspaceAfterDelayAsync(WorkspaceDocument doc, CancellationToken ct)
-    {
-        try
-        {
-            await Task.Delay(250, ct);
-            await WorkspaceStore.SaveAsync(doc, ct);
-            if (ReferenceEquals(_dirtyWorkspace, doc))
-            {
-                _dirtyWorkspace = null;
-            }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            // 被更新的保存请求取代属于预期行为。
-        }
-        catch (Exception error)
-        {
-            Serilog.Log.Error(error, "保存自定义工作空间 {WorkspaceId} 失败", doc.Id);
-        }
+        WorkspaceState.ScheduleSave(current);
     }
 
     private async Task DeleteWorkspaceAsync(string workspaceId)
     {
-        await ChannelManager.RemoveSessionAsync(workspaceId);
-        _workspaces.RemoveAll(w => string.Equals(w.Id, workspaceId, StringComparison.Ordinal));
+        DetachedWindows.CloseAllForWorkspace(workspaceId);
+        _workspaceHistory.RemoveAll(id => string.Equals(id, workspaceId, StringComparison.Ordinal));
         if (string.Equals(_activeWorkspaceId, workspaceId, StringComparison.Ordinal))
         {
-            var next = _workspaces.LastOrDefault();
-            if (next is not null)
-            {
-                _activeWorkspaceId = next.Id;
-            }
-            else
-            {
-                _activeWorkspaceId = null;
-                _activePage = AppPage.Dashboard;
-            }
+            SwitchToFallbackAfterDetachOrDelete(workspaceId);
         }
 
-        try
-        {
-            await WorkspaceStore.DeleteAsync(workspaceId);
-        }
-        catch (Exception error)
-        {
-            Serilog.Log.Error(error, "删除工作空间 {WorkspaceId} 失败", workspaceId);
-        }
+        await WorkspaceState.DeleteAsync(workspaceId);
     }
 
     private static string GetWorkspaceMonogram(string name)
@@ -599,22 +668,12 @@
     {
         _disposed = true;
         _settings.Changed -= HandleSettingsChanged;
+        WorkspaceState.Changed -= HandleWorkspaceStateChanged;
+        DetachedWindows.Changed -= HandleDetachedWindowsChanged;
         _saveDebounceCts?.Cancel();
         _saveDebounceCts?.Dispose();
-        _wsSaveDebounceCts?.Cancel();
-        _wsSaveDebounceCts?.Dispose();
 
-        if (_dirtyWorkspace is not null)
-        {
-            try
-            {
-                await WorkspaceStore.SaveAsync(_dirtyWorkspace);
-            }
-            catch (Exception error)
-            {
-                Serilog.Log.Warning(error, "退出时保存工作空间失败");
-            }
-        }
+        await WorkspaceState.FlushPendingSavesAsync();
 
         if (_settingsLoaded)
         {
