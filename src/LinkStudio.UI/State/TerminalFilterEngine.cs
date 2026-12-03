@@ -11,6 +11,7 @@ namespace LinkStudio.UI.State
         public string Pattern { get; set; } = string.Empty;
         public bool IsRegex { get; set; }
         public bool MatchCase { get; set; }
+        public bool WholeWord { get; set; }
         public bool IsEnabled { get; set; } = true;
         public string ColorKey { get; set; } = "amber";
     }
@@ -70,12 +71,19 @@ namespace LinkStudio.UI.State
                     continue;
                 }
 
-                if (rule.IsRegex)
+                if (rule.IsRegex || rule.WholeWord)
                 {
                     try
                     {
-                        var options = RegexOptions.Compiled | (rule.MatchCase ? RegexOptions.None : RegexOptions.IgnoreCase);
-                        result.Add(new CompiledFilterRule(rule, new Regex(rule.Pattern, options, RegexTimeout)));
+                        var options = RegexOptions.Compiled | RegexOptions.CultureInvariant |
+                                      (rule.MatchCase ? RegexOptions.None : RegexOptions.IgnoreCase);
+                        var pattern = rule.IsRegex ? rule.Pattern : Regex.Escape(rule.Pattern);
+                        if (rule.WholeWord)
+                        {
+                            pattern = $@"(?<![\p{{L}}\p{{N}}_])(?:{pattern})(?![\p{{L}}\p{{N}}_])";
+                        }
+
+                        result.Add(new CompiledFilterRule(rule, new Regex(pattern, options, RegexTimeout)));
                     }
                     catch (ArgumentException)
                     {
