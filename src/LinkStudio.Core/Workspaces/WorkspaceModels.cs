@@ -57,6 +57,29 @@ namespace LinkStudio.Core.Workspaces
 
         // 可选颜色键：sky / emerald / amber / danger / violet / muted
         public string ColorKey { get; set; } = "sky";
+
+        // 可选：绑定当前画板的 .lp 协议规则 Id 与命令字；设置后点击按钮自动按协议封包并计算 CRC 发送。
+        public string? ProtocolRuleId { get; set; }
+
+        public int? ProtocolCommandId { get; set; }
+    }
+
+    /// <summary>
+    /// 日志表内嵌协议发送栏的单条快捷预设（随 .lw 画板持久化）。
+    /// </summary>
+    public sealed class LogTxPresetConfig
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+
+        public string Name { get; set; } = string.Empty;
+
+        public string TargetId { get; set; } = string.Empty;
+
+        public string RawInput { get; set; } = string.Empty;
+
+        public bool AppendCrLf { get; set; } = true;
+
+        public Dictionary<string, string> FieldValues { get; set; } = new(StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -150,6 +173,9 @@ namespace LinkStudio.Core.Workspaces
 
         // 快捷指令组组件的按钮列表。
         public List<CommandButtonConfig> CommandButtons { get; set; } = [];
+
+        // 日志表协议发送栏的快捷预设列表（随 .lw 持久化与分享）。
+        public List<LogTxPresetConfig> LogTxPresets { get; set; } = [];
 
         public static WidgetConfig CreateDefault(WidgetKind type) => type switch
         {
