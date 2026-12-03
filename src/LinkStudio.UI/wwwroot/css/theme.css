@@ -5772,3 +5772,158 @@ input[type="number"] {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+/* ===== 独立弹出窗口（副屏 / 多窗口）与单组件毛玻璃占位 ===== */
+
+.ls-rail-btn.is-detached {
+    color: var(--ls-accent);
+    background: var(--ls-accent-soft);
+    border: 1px dashed var(--ls-accent-ring);
+}
+
+.ls-rail-btn.is-detached:hover {
+    background: var(--ls-accent-soft);
+    border-color: var(--ls-accent);
+}
+
+.ls-rail-ws-detached-badge {
+    position: absolute;
+    right: -6px;
+    bottom: -5px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--ls-accent);
+    color: #FFFFFF;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 14px;
+    text-align: center;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+    pointer-events: none;
+}
+
+.ls-ws-detach-btn {
+    width: 30px;
+    height: 30px;
+}
+
+.ls-cell-content {
+    position: relative;
+}
+
+.ls-widget-detach-fab {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 6;
+    width: 26px;
+    height: 26px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 7px;
+    border: 1px solid var(--ls-border);
+    background: color-mix(in srgb, var(--ls-bg-surface) 84%, transparent);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color: var(--ls-text-secondary);
+    cursor: pointer;
+    opacity: 0;
+    transform: translateY(-2px);
+    transition: opacity 0.14s ease, transform 0.14s ease, color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.ls-canvas-cell:hover .ls-widget-detach-fab,
+.ls-widget-detach-fab:focus-visible {
+    opacity: 1;
+    transform: translateY(0);
+}
+
+.ls-widget-detach-fab:hover {
+    color: var(--ls-accent);
+    border-color: var(--ls-accent);
+    background: var(--ls-bg-surface);
+}
+
+.ls-widget-detached-glass {
+    width: 100%;
+    min-height: 148px;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    border-radius: 14px;
+    border: 1px solid color-mix(in srgb, var(--ls-border) 78%, transparent);
+    background: color-mix(in srgb, var(--ls-bg-surface) 58%, transparent);
+    backdrop-filter: blur(14px) saturate(1.25);
+    -webkit-backdrop-filter: blur(14px) saturate(1.25);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 35%, transparent), 0 6px 20px rgba(15, 23, 42, 0.06);
+    color: var(--ls-text-secondary);
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+}
+
+.ls-widget-detached-glass:hover {
+    border-color: var(--ls-accent-ring);
+    background: color-mix(in srgb, var(--ls-bg-surface) 74%, transparent);
+    color: var(--ls-text-primary);
+    transform: translateY(-1px);
+}
+
+.ls-widget-detached-name {
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ls-detached-shell {
+    grid-template-columns: 1fr;
+}
+
+.ls-detached-stage {
+    width: 100%;
+    height: 100%;
+}
+
+.ls-custom-ws-page.is-single-widget {
+    height: 100%;
+}
+
+.ls-detached-widget-body {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+}
+
+.ls-detached-widget-stage {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.ls-detached-widget-stage > * {
+    flex: 1;
+    min-height: 0;
+}
+
+.ls-detached-missing {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 32px;
+    text-align: center;
+}
