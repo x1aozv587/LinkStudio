@@ -1,0 +1,193 @@
+<Window x:Class="LinkStudio.Desktop.Win.DetachedWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        xmlns:blazor="clr-namespace:Microsoft.AspNetCore.Components.WebView.Wpf;assembly=Microsoft.AspNetCore.Components.WebView.Wpf"
+        Title="LinkStudio"
+        Width="1120"
+        Height="740"
+        MinWidth="420"
+        MinHeight="300"
+        WindowStartupLocation="CenterScreen"
+        Background="#F8FAFC">
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="34"
+                            ResizeBorderThickness="6"
+                            CornerRadius="0"
+                            GlassFrameThickness="1"
+                            UseAeroCaptionButtons="False" />
+    </shell:WindowChrome.WindowChrome>
+
+    <Window.Resources>
+        <Style x:Key="TitleBarBtnStyle" TargetType="Button">
+            <Setter Property="Width" Value="42" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource TitleBarFg}" />
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="Cursor" Value="Arrow" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bg" Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource TitleBarHoverBg}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="TitleBarCloseBtnStyle" TargetType="Button" BasedOn="{StaticResource TitleBarBtnStyle}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bg" Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="#DC2626" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Border x:Name="RootChromeBorder"
+            Padding="4,0,4,4"
+            Background="{DynamicResource TitleBarBg}"
+            BorderBrush="{DynamicResource TitleBarBorder}"
+            BorderThickness="1">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="34" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <Border x:Name="TitleBarBorder"
+                    Grid.Row="0"
+                    Background="{DynamicResource TitleBarBg}"
+                    BorderBrush="{DynamicResource TitleBarBorder}"
+                    BorderThickness="0,0,0,1">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                        <Border x:Name="BrandBadge"
+                                Width="18"
+                                Height="18"
+                                CornerRadius="5"
+                                Background="{DynamicResource TitleBarAccent}"
+                                Margin="0,0,8,0">
+                            <TextBlock Text="LS"
+                                       FontSize="9"
+                                       FontWeight="Bold"
+                                       Foreground="#FFFFFF"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock x:Name="TitleText"
+                                   Text="LinkStudio"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TitleBarFg}"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"
+                                   MaxWidth="360" />
+
+                        <Border x:Name="KindPill"
+                                Margin="8,0,0,0"
+                                Padding="6,1"
+                                CornerRadius="8"
+                                Background="{DynamicResource TitleBarHoverBg}"
+                                VerticalAlignment="Center">
+                            <TextBlock x:Name="KindText"
+                                       Text="画板"
+                                       FontSize="10"
+                                       Foreground="{DynamicResource TitleBarMutedFg}" />
+                        </Border>
+
+                        <Button x:Name="PinButton"
+                                Width="26"
+                                Height="22"
+                                Margin="6,0,0,0"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Focusable="False"
+                                Cursor="Hand"
+                                ToolTip="窗口置顶"
+                                shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                                Click="OnPinClick">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="PinBg"
+                                            CornerRadius="6"
+                                            Background="{TemplateBinding Background}">
+                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="PinBg" Property="Background" Value="{DynamicResource TitleBarHoverBg}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                            <Viewbox Width="13" Height="13">
+                                <Canvas Width="24" Height="24" RenderTransformOrigin="0.5,0.5">
+                                    <Canvas.RenderTransform>
+                                        <RotateTransform x:Name="PinRotate" Angle="90" />
+                                    </Canvas.RenderTransform>
+                                    <Path x:Name="PinIconPath"
+                                          Stroke="{DynamicResource TitleBarMutedFg}"
+                                          StrokeThickness="2"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round"
+                                          StrokeLineJoin="Round"
+                                          Fill="Transparent"
+                                          Data="M9,3 L15,3 L14,10 L18,14 L18,16 L13,16 L13,22 L11,22 L11,16 L6,16 L6,14 L10,10 Z" />
+                                </Canvas>
+                            </Viewbox>
+                        </Button>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Style="{StaticResource TitleBarBtnStyle}"
+                                Content="&#xE921;"
+                                ToolTip="最小化"
+                                Click="OnMinimizeClick" />
+                        <Button x:Name="MaximizeButton"
+                                Style="{StaticResource TitleBarBtnStyle}"
+                                Content="&#xE922;"
+                                ToolTip="最大化"
+                                Click="OnMaximizeClick" />
+                        <Button Style="{StaticResource TitleBarCloseBtnStyle}"
+                                Content="&#xE8BB;"
+                                ToolTip="关闭并返回主窗口"
+                                Click="OnCloseClick" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <blazor:BlazorWebView x:Name="DetachedWebView"
+                                  Grid.Row="1"
+                                  HostPage="wwwroot\index.html"
+                                  Services="{DynamicResource services}" />
+        </Grid>
+    </Border>
+</Window>

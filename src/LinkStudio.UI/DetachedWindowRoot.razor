@@ -1,0 +1,129 @@
+@using LinkStudio.Core.Workspaces
+@using LinkStudio.UI.Services
+@using LinkStudio.UI.State
+@implements IDisposable
+
+<div class="ls-app-shell ls-detached-shell" data-theme="@_settings.GetThemeKey()">
+    @if (Workspace is not null)
+    {
+        <main class="ls-stage ls-detached-stage">
+            <div class="ls-pane">
+                <CustomWorkspaceView @key="RenderKey"
+                                     Workspace="Workspace"
+                                     IsDetachedWindow="true"
+                                     SingleWidgetId="@WidgetId"
+                                     OnWorkspaceMutated="HandleWorkspaceMutated"
+                                     OnDeleteWorkspace="HandleDeleteWorkspaceAsync" />
+            </div>
+        </main>
+    }
+    else
+    {
+        <div class="ls-detached-missing">
+            <div class="ls-empty-title">该画板已不存在</div>
+            <p class="ls-empty-hint">画板可能已在主窗口中被删除，可以直接关闭此窗口。</p>
+        </div>
+    }
+</div>
+
+@code {
+    [Inject]
+    private WorkbenchSettings _settings { get; set; } = default!;
+
+    [Inject]
+    private WorkspaceStateService WorkspaceState { get; set; } = default!;
+
+    [Inject]
+    private IDetachedWindowService DetachedWindows { get; set; } = default!;
+
+    [Parameter]
+    public string WorkspaceId { get; set; } = string.Empty;
+
+    [Parameter]
+    public string? WidgetId { get; set; }
+
+    private bool _disposed;
+
+    private WorkspaceDocument? Workspace => WorkspaceState.FindById(WorkspaceId);
+
+    private string RenderKey => string.IsNullOrEmpty(WidgetId) ? WorkspaceId : $"{WorkspaceId}:{WidgetId}";
+
+    protected override void OnInitialized()
+    {
+        _settings.Changed += HandleStateChanged;
+        WorkspaceState.Changed += HandleWorkspaceStateChanged;
+    }
+
+    private void HandleWorkspaceMutated()
+    {
+        var ws = Workspace;
+        if (ws is null)
+        {
+            return;
+        }
+
+        WorkspaceState.ScheduleSave(ws);
+        SyncWindowTitle(ws);
+    }
+
+    private async Task HandleDeleteWorkspaceAsync(string workspaceId)
+    {
+        DetachedWindows.CloseAllForWorkspace(workspaceId);
+        await WorkspaceState.DeleteAsync(workspaceId);
+    }
+
+    private void HandleWorkspaceStateChanged()
+    {
+        var ws = Workspace;
+        if (ws is null)
+        {
+            DetachedWindows.CloseAllForWorkspace(WorkspaceId);
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(WidgetId) &&
+            !ws.Widgets.Any(w => string.Equals(w.Id, WidgetId, StringComparison.Ordinal)))
+        {
+            DetachedWindows.CloseWidget(WorkspaceId, WidgetId);
+            return;
+        }
+
+        SyncWindowTitle(ws);
+        HandleStateChanged();
+    }
+
+    private void SyncWindowTitle(WorkspaceDocument ws)
+    {
+        if (string.IsNullOrEmpty(WidgetId))
+        {
+            var title = string.IsNullOrWhiteSpace(ws.Name) ? "未命名画板" : ws.Name.Trim();
+            DetachedWindows.UpdateWindowTitle(ws.Id, null, title);
+        }
+        else
+        {
+            var widget = ws.Widgets.FirstOrDefault(w => string.Equals(w.Id, WidgetId, StringComparison.Ordinal));
+            if (widget is not null)
+            {
+                var title = string.IsNullOrWhiteSpace(widget.Title) ? "独立组件" : widget.Title.Trim();
+                DetachedWindows.UpdateWindowTitle(ws.Id, widget.Id, title);
+            }
+        }
+    }
+
+    private void HandleStateChanged()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _settings.Changed -= HandleStateChanged;
+        WorkspaceState.Changed -= HandleWorkspaceStateChanged;
+    }
+}
