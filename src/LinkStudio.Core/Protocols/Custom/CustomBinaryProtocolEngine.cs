@@ -56,6 +56,29 @@ namespace LinkStudio.Core.Protocols.Custom
             }
         }
 
+        public static bool TryReadPayloadLength(CustomProtocolRule rule, ReadOnlySpan<byte> data, out int length)
+        {
+            length = 0;
+            if (!TryReadUnsigned(data, rule.LengthOffset, rule.LengthSize, rule.LengthIsBigEndian, out var raw))
+            {
+                return false;
+            }
+
+            if (rule.LengthBitLength > 0)
+            {
+                var bitOffset = Math.Clamp(rule.LengthBitOffset, 0, 31);
+                var bitLength = Math.Clamp(rule.LengthBitLength, 1, 31);
+                var mask = (1 << bitLength) - 1;
+                length = (raw >> bitOffset) & mask;
+            }
+            else
+            {
+                length = raw;
+            }
+
+            return true;
+        }
+
         public static bool ValidateChecksum(CustomProtocolRule rule, ReadOnlySpan<byte> frame)
         {
             var checksumSize = BinaryChecksum.GetSize(rule.ChecksumKind);
@@ -70,7 +93,25 @@ namespace LinkStudio.Core.Protocols.Custom
                 return false;
             }
 
-            var actual = BinaryChecksum.Compute(frame, rule.ChecksumKind, checksumOffset, checksumSize);
+            ushort actual;
+            if (rule.ChecksumStartOffset.HasValue || rule.ChecksumEndOffset.HasValue)
+            {
+                var start = Math.Clamp(rule.ChecksumStartOffset ?? 0, 0, frame.Length);
+                var rawEnd = rule.ChecksumEndOffset.HasValue
+                    ? (rule.ChecksumEndOffset.Value < 0 ? frame.Length + rule.ChecksumEndOffset.Value : rule.ChecksumEndOffset.Value)
+                    : frame.Length;
+                var end = Math.Clamp(rawEnd, start, frame.Length);
+                var slice = frame.Slice(start, end - start);
+                var relSkip = checksumOffset >= start && checksumOffset + checksumSize <= end
+                    ? checksumOffset - start
+                    : -1;
+                actual = BinaryChecksum.Compute(slice, rule.ChecksumKind, relSkip, relSkip >= 0 ? checksumSize : 0);
+            }
+            else
+            {
+                actual = BinaryChecksum.Compute(frame, rule.ChecksumKind, checksumOffset, checksumSize);
+            }
+
             return actual == expected;
         }
 
@@ -198,7 +239,14 @@ namespace LinkStudio.Core.Protocols.Custom
             return true;
         }
 
-        public static bool TryParseSampleHex(CustomProtocolRule rule, string hexText, out ParsedFrame? parsed)
+        public static bool TryParseSampleHex(CustomProtocolRule rule, string hexText, out ParsedFrame? parsed) =>
+            TryParseSampleHex(rule, [rule], hexText, out parsed);
+
+        public static bool TryParseSampleHex(
+            CustomProtocolRule rule,
+            IReadOnlyList<CustomProtocolRule> allRules,
+            string hexText,
+            out ParsedFrame? parsed)
         {
             parsed = null;
             if (rule.Kind != CustomProtocolKind.BinaryFrame
@@ -207,18 +255,54 @@ namespace LinkStudio.Core.Protocols.Custom
                 return false;
             }
 
-            var parser = new ConfigurableBinaryParser([rule]);
-            var framer = new BinaryFramer([rule]);
+            var contextRules = allRules.Count > 0 ? allRules : [rule];
+            var parser = new ConfigurableBinaryParser(contextRules);
+            var framer = new BinaryFramer(contextRules, allowInnerOnly: rule.IsInnerOnly);
             var frames = framer.Feed(bytes, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), "sample");
-            if (frames.Count == 0)
+            if (frames.Count > 0)
             {
-                // 如果样包长度刚好是整帧但校验不通过，也允许直接走一次 parser 以便向用户反馈“校验失败”原因。
-                return parser.TryParse(
-                    new RawFrame("sample", PacketDirection.Rx, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), bytes),
-                    out parsed);
+                return parser.TryParse(frames[0], out parsed);
             }
 
-            return parser.TryParse(frames[0], out parsed);
+            // 单包试解析遇到外层转发规则时，若外层校验通过但单包内尚未凑齐完整内层帧，仍向用户明确反馈外层验包已通过。
+            if (!rule.IsInnerOnly
+                && rule.CmdSize > 0
+                && TryReadPayloadLength(rule, bytes, out var payloadLen)
+                && rule.PayloadOffset + payloadLen <= bytes.Length)
+            {
+                var tailChecksum = rule.ChecksumAtEnd ? BinaryChecksum.GetSize(rule.ChecksumKind) : 0;
+                var totalLen = rule.PayloadOffset + payloadLen + tailChecksum;
+                if (totalLen <= bytes.Length && ValidateChecksum(rule, bytes.AsSpan(0, totalLen))
+                    && TryReadUnsigned(bytes, rule.CmdOffset, rule.CmdSize, false, out var cmdId))
+                {
+                    var cmdRule = rule.CommandRules.FirstOrDefault(c => c.CommandId == cmdId);
+                    if (!string.IsNullOrWhiteSpace(cmdRule?.ForwardToRuleId))
+                    {
+                        var payloadSlice = bytes.AsSpan(rule.PayloadOffset, payloadLen);
+                        parsed = new ParsedFrame(
+                            ProtocolName: rule.Name,
+                            FrameType: $"{cmdRule.Name}（已转发至内层流）",
+                            TimestampMs: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                            ChannelId: "sample",
+                            RawText: BitConverter.ToString(bytes, 0, totalLen).Replace("-", " ", StringComparison.Ordinal),
+                            IsValid: true,
+                            ErrorMessage: null,
+                            Fields:
+                            [
+                                ParsedField.Text("frame.cmd", $"0x{cmdId:X2}"),
+                                ParsedField.Number("frame.len", payloadLen, "B"),
+                                ParsedField.Text("frame.note", "外层验包通过；本单包内暂无完整内层帧，实时接收时会自动跨包重组"),
+                                ParsedField.Text("frame.payload", Convert.ToHexString(payloadSlice))
+                            ]);
+                        return true;
+                    }
+                }
+            }
+
+            // 如果样包长度刚好是整帧但校验不通过，也允许直接走一次 parser 以便向用户反馈“校验失败”原因。
+            return parser.TryParse(
+                new RawFrame("sample", PacketDirection.Rx, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), bytes),
+                out parsed);
         }
 
         private static void AddNumericOrEnum(List<ParsedField> destination, BinaryFieldRule field, double rawValue)
@@ -242,21 +326,24 @@ namespace LinkStudio.Core.Protocols.Custom
     {
         private const int MaxBufferBytes = 16 * 1024;
         private readonly Func<IReadOnlyList<CustomProtocolRule>> _rulesProvider;
+        private readonly bool _allowInnerOnly;
         private readonly List<byte> _buffer = new(512);
+        private readonly Dictionary<string, BinaryFramer> _innerFramers = new(StringComparer.Ordinal);
 
-        public BinaryFramer(Func<IReadOnlyList<CustomProtocolRule>> rulesProvider)
+        public BinaryFramer(Func<IReadOnlyList<CustomProtocolRule>> rulesProvider, bool allowInnerOnly = false)
         {
             _rulesProvider = rulesProvider ?? throw new ArgumentNullException(nameof(rulesProvider));
+            _allowInnerOnly = allowInnerOnly;
         }
 
-        public BinaryFramer(IReadOnlyList<CustomProtocolRule> rules)
-            : this(() => rules)
+        public BinaryFramer(IReadOnlyList<CustomProtocolRule> rules, bool allowInnerOnly = false)
+            : this(() => rules, allowInnerOnly)
         {
         }
 
         public void Feed(RawDataPacket packet, List<RawFrame> output)
         {
-            if (packet.Direction != PacketDirection.Rx || packet.Payload.IsEmpty)
+            if (packet.Direction != PacketDirection.Rx || packet.Payload.Length == 0)
             {
                 return;
             }
@@ -270,8 +357,9 @@ namespace LinkStudio.Core.Protocols.Custom
 
         public IReadOnlyList<RawFrame> Feed(ReadOnlySpan<byte> chunk, long timestampMs, string channelId)
         {
-            var binaryRules = _rulesProvider()
-                .Where(r => r.Enabled && r.Kind == CustomProtocolKind.BinaryFrame)
+            var allRules = _rulesProvider();
+            var binaryRules = allRules
+                .Where(r => r.Enabled && r.Kind == CustomProtocolKind.BinaryFrame && (_allowInnerOnly || !r.IsInnerOnly))
                 .ToArray();
             if (binaryRules.Length == 0 || chunk.Length == 0)
             {
@@ -293,8 +381,9 @@ namespace LinkStudio.Core.Protocols.Custom
 
             while (cursor < _buffer.Count)
             {
-                var remainingCount = _buffer.Count - cursor;
                 var matchedFrameLen = 0;
+                var matchedPayloadLen = 0;
+                CustomProtocolRule? matchedRule = null;
                 var needMoreBytes = false;
 
                 var span = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_buffer)[cursor..];
@@ -315,6 +404,21 @@ namespace LinkStudio.Core.Protocols.Custom
                             continue;
                         }
                     }
+                    else if (rule.CmdSize > 0 && rule.CommandRules.Count > 0)
+                    {
+                        // 无帧头协议滑窗同步时，优先按已配置的 cmd 白名单过滤，避免将补零或脏字节误判为合法帧。
+                        if (span.Length < rule.CmdOffset + rule.CmdSize)
+                        {
+                            needMoreBytes = true;
+                            continue;
+                        }
+
+                        if (!CustomBinaryProtocolEngine.TryReadUnsigned(span, rule.CmdOffset, rule.CmdSize, false, out var candidateCmd)
+                            || !rule.CommandRules.Any(c => c.CommandId == candidateCmd))
+                        {
+                            continue;
+                        }
+                    }
 
                     var minHeader = Math.Max(rule.PayloadOffset, rule.LengthOffset + rule.LengthSize);
                     if (span.Length < minHeader)
@@ -323,8 +427,7 @@ namespace LinkStudio.Core.Protocols.Custom
                         continue;
                     }
 
-                    if (!CustomBinaryProtocolEngine.TryReadUnsigned(
-                            span, rule.LengthOffset, rule.LengthSize, rule.LengthIsBigEndian, out var payloadLen)
+                    if (!CustomBinaryProtocolEngine.TryReadPayloadLength(rule, span, out var payloadLen)
                         || payloadLen < 0
                         || payloadLen > 4096)
                     {
@@ -348,16 +451,47 @@ namespace LinkStudio.Core.Protocols.Custom
                     if (CustomBinaryProtocolEngine.ValidateChecksum(rule, candidate))
                     {
                         matchedFrameLen = totalLen;
+                        matchedPayloadLen = payloadLen;
+                        matchedRule = rule;
                         break;
                     }
                 }
 
-                if (matchedFrameLen > 0)
+                if (matchedFrameLen > 0 && matchedRule is not null)
                 {
                     var frameBytes = new byte[matchedFrameLen];
                     _buffer.CopyTo(cursor, frameBytes, 0, matchedFrameLen);
-                    frames.Add(new RawFrame(channelId, PacketDirection.Rx, timestampMs, frameBytes));
                     cursor += matchedFrameLen;
+
+                    // 检查是否需要剥离外层包头并将净载荷转发至内层流式规则（支持跨包重组）。
+                    string? forwardRuleId = null;
+                    if (matchedRule.CmdSize > 0
+                        && CustomBinaryProtocolEngine.TryReadUnsigned(frameBytes, matchedRule.CmdOffset, matchedRule.CmdSize, false, out var cmdId))
+                    {
+                        var cmdRule = matchedRule.CommandRules.FirstOrDefault(c => c.CommandId == cmdId);
+                        if (!string.IsNullOrWhiteSpace(cmdRule?.ForwardToRuleId))
+                        {
+                            forwardRuleId = cmdRule.ForwardToRuleId;
+                        }
+                    }
+
+                    if (forwardRuleId is not null
+                        && allRules.Any(r => r.Enabled && string.Equals(r.Id, forwardRuleId, StringComparison.Ordinal)))
+                    {
+                        var innerFramer = GetOrCreateInnerFramer(forwardRuleId);
+                        var innerFrames = innerFramer.Feed(
+                            frameBytes.AsSpan(matchedRule.PayloadOffset, matchedPayloadLen),
+                            timestampMs,
+                            channelId);
+                        for (var f = 0; f < innerFrames.Count; f++)
+                        {
+                            frames.Add(innerFrames[f]);
+                        }
+                    }
+                    else
+                    {
+                        frames.Add(new RawFrame(channelId, PacketDirection.Rx, timestampMs, frameBytes));
+                    }
                 }
                 else if (needMoreBytes)
                 {
@@ -379,7 +513,29 @@ namespace LinkStudio.Core.Protocols.Custom
             return frames;
         }
 
-        public void Reset() => _buffer.Clear();
+        private BinaryFramer GetOrCreateInnerFramer(string targetRuleId)
+        {
+            if (!_innerFramers.TryGetValue(targetRuleId, out var framer))
+            {
+                framer = new BinaryFramer(
+                    () => _rulesProvider()
+                        .Where(r => string.Equals(r.Id, targetRuleId, StringComparison.Ordinal))
+                        .ToArray(),
+                    allowInnerOnly: true);
+                _innerFramers[targetRuleId] = framer;
+            }
+
+            return framer;
+        }
+
+        public void Reset()
+        {
+            _buffer.Clear();
+            foreach (var inner in _innerFramers.Values)
+            {
+                inner.Reset();
+            }
+        }
     }
 
     /// <summary>
@@ -407,22 +563,22 @@ namespace LinkStudio.Core.Protocols.Custom
             var span = frame.Payload.Span;
             var rules = _rulesProvider();
 
-            for (var i = 0; i < rules.Count; i++)
-            {
-                var rule = rules[i];
-                if (!rule.Enabled || rule.Kind != CustomProtocolKind.BinaryFrame)
-                {
-                    continue;
-                }
+            // 优先匹配带同步帧头的规则，避免无帧头外层规则抢先误匹配内层帧。
+            var ordered = rules
+                .Where(r => r.Enabled && r.Kind == CustomProtocolKind.BinaryFrame)
+                .OrderByDescending(r => CustomBinaryProtocolEngine.ParseSyncHeader(r.SyncHeaderHex).Length > 0)
+                .ToArray();
 
+            for (var i = 0; i < ordered.Length; i++)
+            {
+                var rule = ordered[i];
                 var sync = CustomBinaryProtocolEngine.ParseSyncHeader(rule.SyncHeaderHex);
                 if (sync.Length > 0 && (span.Length < sync.Length || !span[..sync.Length].SequenceEqual(sync)))
                 {
                     continue;
                 }
 
-                if (!CustomBinaryProtocolEngine.TryReadUnsigned(
-                        span, rule.LengthOffset, rule.LengthSize, rule.LengthIsBigEndian, out var payloadLen))
+                if (!CustomBinaryProtocolEngine.TryReadPayloadLength(rule, span, out var payloadLen))
                 {
                     continue;
                 }
@@ -449,30 +605,51 @@ namespace LinkStudio.Core.Protocols.Custom
                     return true;
                 }
 
-                if (!CustomBinaryProtocolEngine.TryReadUnsigned(span, rule.CmdOffset, rule.CmdSize, false, out var cmdId))
+                var payload = span.Slice(rule.PayloadOffset, payloadLen);
+                var fields = new List<ParsedField>();
+
+                // 先提取帧头字段（相对整帧偏移 0）。
+                if (rule.HeaderFields.Count > 0)
                 {
-                    continue;
+                    CustomBinaryProtocolEngine.ExtractFields(span, rule.HeaderFields, fields);
                 }
 
-                var cmdRule = rule.CommandRules.FirstOrDefault(c => c.CommandId == cmdId);
-                var payload = span.Slice(rule.PayloadOffset, payloadLen);
-                var fields = new List<ParsedField>
+                BinaryCommandRule? cmdRule = null;
+                string frameType;
+                if (rule.CmdSize > 0)
                 {
-                    ParsedField.Text("frame.cmd", $"0x{cmdId:X2}")
-                };
+                    if (!CustomBinaryProtocolEngine.TryReadUnsigned(span, rule.CmdOffset, rule.CmdSize, false, out var cmdId))
+                    {
+                        continue;
+                    }
 
-                if (cmdRule is not null)
+                    cmdRule = rule.CommandRules.FirstOrDefault(c => c.CommandId == cmdId);
+                    if (!string.IsNullOrWhiteSpace(cmdRule?.ForwardToRuleId))
+                    {
+                        continue;
+                    }
+
+                    fields.Insert(0, ParsedField.Text("frame.cmd", $"0x{cmdId:X2}"));
+                    frameType = string.IsNullOrWhiteSpace(cmdRule?.Name) ? $"CMD 0x{cmdId:X2}" : cmdRule.Name;
+                }
+                else
+                {
+                    cmdRule = rule.CommandRules.FirstOrDefault();
+                    frameType = string.IsNullOrWhiteSpace(cmdRule?.Name) ? rule.Name : cmdRule.Name;
+                }
+
+                if (cmdRule is not null && cmdRule.Fields.Count > 0)
                 {
                     CustomBinaryProtocolEngine.ExtractFields(payload, cmdRule.Fields, fields);
                 }
-                else
+                else if (fields.Count == 0 || (rule.CmdSize > 0 && fields.Count == 1))
                 {
                     fields.Add(ParsedField.Text("frame.payload", Convert.ToHexString(payload)));
                 }
 
                 parsed = new ParsedFrame(
                     ProtocolName: string.IsNullOrWhiteSpace(rule.Name) ? "CustomBinary" : rule.Name,
-                    FrameType: string.IsNullOrWhiteSpace(cmdRule?.Name) ? $"CMD 0x{cmdId:X2}" : cmdRule.Name,
+                    FrameType: frameType,
                     TimestampMs: frame.TimestampMs,
                     ChannelId: frame.ChannelId,
                     RawText: rawHex,

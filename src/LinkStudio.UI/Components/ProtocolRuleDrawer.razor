@@ -1681,7 +1681,7 @@
         _sampleResult = null;
         if (rule.Kind == CustomProtocolKind.BinaryFrame)
         {
-            CustomBinaryProtocolEngine.TryParseSampleHex(rule, _sampleInput, out _sampleResult);
+            CustomBinaryProtocolEngine.TryParseSampleHex(rule, Rules, _sampleInput, out _sampleResult);
         }
         else
         {

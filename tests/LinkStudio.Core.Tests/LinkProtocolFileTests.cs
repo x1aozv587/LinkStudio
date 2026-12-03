@@ -1,5 +1,6 @@
 using System.Text;
 using LinkStudio.Core.Bus;
+using LinkStudio.Core.Helper;
 using LinkStudio.Core.Protocols;
 using LinkStudio.Core.Protocols.Custom;
 using LinkStudio.Core.Workspaces;
@@ -144,6 +145,154 @@ namespace LinkStudio.Core.Tests
             Assert.Equal(2, map["flag.mode"].NumberValue);
             Assert.Equal(11, map["flag.hi"].NumberValue);
             Assert.Equal(0x23, map["word.mid"].NumberValue);
+        }
+
+        [Fact]
+        public void NestedBinaryProtocol_ReassemblesCrossPacketFramesWithCustomChecksumAndBitFieldLength()
+        {
+            var outerRule = new CustomProtocolRule
+            {
+                Id = "outer-transport",
+                Name = "外层传输帧",
+                Kind = CustomProtocolKind.BinaryFrame,
+                SyncHeaderHex = string.Empty,
+                CmdOffset = 0,
+                CmdSize = 1,
+                ChecksumKind = BinaryChecksumKind.Crc16Xmodem,
+                ChecksumAtEnd = false,
+                ChecksumOffset = 1,
+                ChecksumIsBigEndian = false,
+                ChecksumStartOffset = 4,
+                LengthOffset = 3,
+                LengthSize = 1,
+                PayloadOffset = 4,
+                CommandRules =
+                [
+                    new BinaryCommandRule { CommandId = 0x06, Name = "嵌套流", ForwardToRuleId = "inner-record" },
+                    new BinaryCommandRule
+                    {
+                        CommandId = 0x03,
+                        Name = "文本指令",
+                        Fields = [new BinaryFieldRule { Key = "cmd.text", Offset = 0, DataType = BinaryFieldType.RestUtf8 }]
+                    }
+                ]
+            };
+
+            var innerRule = new CustomProtocolRule
+            {
+                Id = "inner-record",
+                Name = "内层位域记录",
+                Kind = CustomProtocolKind.BinaryFrame,
+                SyncHeaderHex = "A5 5A",
+                CmdSize = 0,
+                ChecksumKind = BinaryChecksumKind.Crc16Ccitt,
+                ChecksumAtEnd = false,
+                ChecksumOffset = 2,
+                ChecksumIsBigEndian = false,
+                ChecksumStartOffset = 4,
+                ChecksumEndOffset = 10,
+                LengthOffset = 6,
+                LengthSize = 2,
+                LengthIsBigEndian = false,
+                LengthBitOffset = 4,
+                LengthBitLength = 12,
+                PayloadOffset = 10,
+                IsInnerOnly = true,
+                HeaderFields =
+                [
+                    new BinaryFieldRule { Key = "rec.id", Offset = 4, DataType = BinaryFieldType.UInt16 },
+                    new BinaryFieldRule
+                    {
+                        Key = "rec.lvl",
+                        Offset = 6,
+                        DataType = BinaryFieldType.BitField,
+                        BitOffset = 0,
+                        BitLength = 4,
+                        EnumMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["4"] = "INFO" }
+                    },
+                    new BinaryFieldRule { Key = "rec.size", Offset = 6, Length = 2, DataType = BinaryFieldType.BitField, BitOffset = 4, BitLength = 12 },
+                    new BinaryFieldRule { Key = "rec.tag", Offset = 8, DataType = BinaryFieldType.UInt16 }
+                ],
+                CommandRules =
+                [
+                    new BinaryCommandRule
+                    {
+                        CommandId = 0,
+                        Name = "合成日志",
+                        Fields = [new BinaryFieldRule { Key = "rec.text", Offset = 0, DataType = BinaryFieldType.RestUtf8 }]
+                    }
+                ]
+            };
+
+            // 验证 .lp 反序列化重生成 Id 时自动重映射 ForwardToRuleId。
+            var lpJson = LinkProtocolFile.SerializeRules("nested-demo", [outerRule, innerRule]);
+            var doc = LinkProtocolFile.TryDeserialize(lpJson, regenerateRuleIds: true);
+            Assert.NotNull(doc);
+            Assert.Equal(2, doc!.Rules.Count);
+            Assert.Equal(doc.Rules[1].Id, doc.Rules[0].CommandRules.First(c => c.CommandId == 0x06).ForwardToRuleId);
+
+            // 构造 3 条合成内层记录并拼接成连续字节流，再人为按 19 字节切片并包上外层传输头 + 尾补零。
+            static byte[] MakeInner(ushort id, byte lvl, ushort tag, string text)
+            {
+                var payload = Encoding.UTF8.GetBytes(text);
+                var frame = new byte[10 + payload.Length];
+                frame[0] = 0xA5;
+                frame[1] = 0x5A;
+                frame[4] = (byte)(id & 0xFF);
+                frame[5] = (byte)(id >> 8);
+                var packed = (ushort)((lvl & 0x0F) | ((payload.Length & 0x0FFF) << 4));
+                frame[6] = (byte)(packed & 0xFF);
+                frame[7] = (byte)(packed >> 8);
+                frame[8] = (byte)(tag & 0xFF);
+                frame[9] = (byte)(tag >> 8);
+                var crc = BinaryChecksum.Compute(frame.AsSpan(4, 6), BinaryChecksumKind.Crc16Ccitt);
+                frame[2] = (byte)(crc & 0xFF);
+                frame[3] = (byte)(crc >> 8);
+                Buffer.BlockCopy(payload, 0, frame, 10, payload.Length);
+                return frame;
+            }
+
+            static byte[] WrapOuter(byte cmd, byte[] chunk, int padZeros)
+            {
+                var crc = BinaryChecksum.Compute(chunk, BinaryChecksumKind.Crc16Xmodem);
+                var pkt = new byte[4 + chunk.Length + padZeros];
+                pkt[0] = cmd;
+                pkt[1] = (byte)(crc & 0xFF);
+                pkt[2] = (byte)(crc >> 8);
+                pkt[3] = (byte)chunk.Length;
+                Buffer.BlockCopy(chunk, 0, pkt, 4, chunk.Length);
+                return pkt;
+            }
+
+            var streamBytes = MakeInner(101, 4, 7, "hello-1")
+                .Concat(MakeInner(102, 4, 7, "cross-packet-message-2"))
+                .Concat(MakeInner(103, 4, 9, "tail-3"))
+                .ToArray();
+
+            var framer = new BinaryFramer(doc.Rules);
+            var parser = new ConfigurableBinaryParser(doc.Rules);
+            var parsedRecords = new List<ParsedFrame>();
+
+            for (var offset = 0; offset < streamBytes.Length; offset += 19)
+            {
+                var slice = streamBytes.Skip(offset).Take(19).ToArray();
+                var outerPkt = WrapOuter(0x06, slice, padZeros: 5);
+                var frames = framer.Feed(outerPkt, 1000 + offset, "ch-1");
+                foreach (var frame in frames)
+                {
+                    Assert.True(parser.TryParse(frame, out var parsed));
+                    Assert.NotNull(parsed);
+                    Assert.True(parsed!.IsValid);
+                    parsedRecords.Add(parsed);
+                }
+            }
+
+            Assert.Equal(3, parsedRecords.Count);
+            Assert.Equal(101, parsedRecords[0].Fields.First(f => f.Key == "rec.id").NumberValue);
+            Assert.Equal("INFO", parsedRecords[0].Fields.First(f => f.Key == "rec.lvl").DisplayValue);
+            Assert.Equal("cross-packet-message-2", parsedRecords[1].Fields.First(f => f.Key == "rec.text").DisplayValue);
+            Assert.Equal(103, parsedRecords[2].Fields.First(f => f.Key == "rec.id").NumberValue);
+            Assert.Equal(9, parsedRecords[2].Fields.First(f => f.Key == "rec.tag").NumberValue);
         }
     }
 }

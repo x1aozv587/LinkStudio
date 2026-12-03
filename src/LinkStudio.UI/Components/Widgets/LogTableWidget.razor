@@ -1,6 +1,7 @@
 @using System.Globalization
 @using System.Text
 @using LinkStudio.Core.Protocols
+@using LinkStudio.Core.Protocols.Custom
 @using LinkStudio.Core.Workspaces
 @implements IAsyncDisposable
 
@@ -213,24 +214,58 @@
                 <div class="ls-log-config-section">
                     <div class="ls-log-config-subhead">
                         <span>自定义表头与字段绑定</span>
-                        <button type="button" class="ls-link-btn" @onclick="AddColumnAsync">+ 添加列</button>
+                        <div class="ls-hex-subpanel-actions">
+                            @if (HasProtocolDeclaredFields())
+                            {
+                                <button type="button"
+                                        class="ls-link-btn"
+                                        title="将当前画板已启用协议的全部字段一键生成为表头列"
+                                        @onclick="ImportColumnsFromProtocolAsync">
+                                    一键填入协议字段
+                                </button>
+                            }
+                            <button type="button" class="ls-link-btn" @onclick="AddColumnAsync">+ 添加列</button>
+                        </div>
                     </div>
                     <div class="ls-log-col-editors">
                         @for (var i = 0; i < Config.LogColumns.Count; i++)
                         {
                             var col = Config.LogColumns[i];
                             var colIdx = i;
+                            var suggestId = $"col-{colIdx}";
+                            var isSuggestOpen = string.Equals(_activeFieldSuggestId, suggestId, StringComparison.Ordinal);
+                            var suggestions = isSuggestOpen ? GetFieldSuggestions(col.FieldKey) : [];
                             <div class="ls-log-col-editor-row">
                                 <input class="ls-input ls-sm-input"
                                        type="text"
                                        placeholder="表头名"
                                        value="@col.Header"
                                        @oninput="e => UpdateColumnAsync(col, c => c.Header = e.Value?.ToString() ?? string.Empty)" />
-                                <input class="ls-input ls-sm-input ls-mono"
-                                       type="text"
-                                       placeholder="绑定字段名"
-                                       value="@col.FieldKey"
-                                       @oninput="e => UpdateColumnAsync(col, c => c.FieldKey = e.Value?.ToString() ?? string.Empty)" />
+                                <div class="ls-field-suggest-wrap">
+                                    <input class="ls-input ls-sm-input ls-mono"
+                                           type="text"
+                                           placeholder="绑定字段名（点击选）"
+                                           value="@col.FieldKey"
+                                           @onfocus="() => _activeFieldSuggestId = suggestId"
+                                           @oninput="e => OnColumnFieldKeyInputAsync(col, suggestId, e)" />
+                                    @if (isSuggestOpen && suggestions.Count > 0)
+                                    {
+                                        <div class="ls-menu-backdrop" @onclick="() => _activeFieldSuggestId = null"></div>
+                                        <div class="ls-field-suggest-menu ls-mono" role="listbox">
+                                            @foreach (var item in suggestions)
+                                            {
+                                                var keyCopy = item.Key;
+                                                <button type="button"
+                                                        class="ls-combobox-option"
+                                                        @onmousedown:preventDefault="true"
+                                                        @onclick="() => PickColumnFieldKeyAsync(col, keyCopy)">
+                                                    <span>@item.Key</span>
+                                                    <span class="ls-suggest-val">@item.Hint</span>
+                                                </button>
+                                            }
+                                        </div>
+                                    }
+                                </div>
                                 <input class="ls-input ls-xs-input ls-mono"
                                        type="number"
                                        min="0"
@@ -260,6 +295,9 @@
                         {
                             var rule = Config.LogColorRules[i];
                             var ruleIdx = i;
+                            var ruleSuggestId = $"rule-{ruleIdx}";
+                            var isRuleSuggestOpen = string.Equals(_activeFieldSuggestId, ruleSuggestId, StringComparison.Ordinal);
+                            var ruleSuggestions = isRuleSuggestOpen ? GetFieldSuggestions(rule.FieldKey) : [];
                             <div class="ls-log-col-editor-row">
                                 <div class="ls-rule-order-btns">
                                     <button type="button"
@@ -273,11 +311,31 @@
                                             disabled="@(ruleIdx == Config.LogColorRules.Count - 1)"
                                             @onclick="() => MoveColorRuleAsync(ruleIdx, 1)">↓</button>
                                 </div>
-                                <input class="ls-input ls-sm-input ls-mono"
-                                       type="text"
-                                       placeholder="字段名，如 lora.snr"
-                                       value="@rule.FieldKey"
-                                       @oninput="e => UpdateColorRuleAsync(rule, r => r.FieldKey = e.Value?.ToString() ?? string.Empty)" />
+                                <div class="ls-field-suggest-wrap">
+                                    <input class="ls-input ls-sm-input ls-mono"
+                                           type="text"
+                                           placeholder="字段名，如 log.lvl"
+                                           value="@rule.FieldKey"
+                                           @onfocus="() => _activeFieldSuggestId = ruleSuggestId"
+                                           @oninput="e => OnRuleFieldKeyInputAsync(rule, ruleSuggestId, e)" />
+                                    @if (isRuleSuggestOpen && ruleSuggestions.Count > 0)
+                                    {
+                                        <div class="ls-menu-backdrop" @onclick="() => _activeFieldSuggestId = null"></div>
+                                        <div class="ls-field-suggest-menu ls-mono" role="listbox">
+                                            @foreach (var item in ruleSuggestions)
+                                            {
+                                                var keyCopy = item.Key;
+                                                <button type="button"
+                                                        class="ls-combobox-option"
+                                                        @onmousedown:preventDefault="true"
+                                                        @onclick="() => PickRuleFieldKeyAsync(rule, keyCopy)">
+                                                    <span>@item.Key</span>
+                                                    <span class="ls-suggest-val">@item.Hint</span>
+                                                </button>
+                                            }
+                                        </div>
+                                    }
+                                </div>
                                 <LinkSelect TValue="ColorMatchOperator"
                                             Options="_operatorOptions"
                                             Value="rule.Operator"
@@ -353,6 +411,12 @@
     public TerminalSessionHub? ActiveHub { get; set; }
 
     [Parameter]
+    public IReadOnlyList<LiveFieldState> AllFields { get; set; } = [];
+
+    [Parameter]
+    public IReadOnlyList<CustomProtocolRule> ProtocolRules { get; set; } = [];
+
+    [Parameter]
     public bool IsEditing { get; set; }
 
     [Parameter]
@@ -373,6 +437,159 @@
     private bool _pendingRestoreWorkspaceScroll;
     private bool _configBackdropPointerDown;
     private string _searchText = string.Empty;
+    private string? _activeFieldSuggestId;
+
+    private sealed record FieldSuggestionItem(string Key, string Hint);
+
+    private bool HasProtocolDeclaredFields() => CollectProtocolFieldKeys().Count > 0;
+
+    private List<string> CollectProtocolFieldKeys()
+    {
+        var keys = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        void AddKey(string? k)
+        {
+            if (!string.IsNullOrWhiteSpace(k) && seen.Add(k.Trim()))
+            {
+                keys.Add(k.Trim());
+            }
+        }
+
+        foreach (var rule in ProtocolRules)
+        {
+            if (!rule.Enabled)
+            {
+                continue;
+            }
+
+            foreach (var col in rule.TextColumns)
+            {
+                AddKey(col.Key);
+                foreach (var sub in col.SubBinaryFields)
+                {
+                    AddKey(sub.Key);
+                }
+
+                if (col.Checksum is { Algorithm: not BinaryChecksumKind.None })
+                {
+                    var crcKey = string.IsNullOrWhiteSpace(col.Checksum.OutputKey)
+                        ? $"{col.Key}.crc"
+                        : col.Checksum.OutputKey;
+                    AddKey(crcKey);
+                    if (!string.IsNullOrWhiteSpace(col.Checksum.CompareTarget))
+                    {
+                        AddKey($"{crcKey}_ok");
+                    }
+                }
+            }
+
+            foreach (var hf in rule.HeaderFields)
+            {
+                AddKey(hf.Key);
+            }
+
+            foreach (var cmd in rule.CommandRules)
+            {
+                foreach (var f in cmd.Fields)
+                {
+                    AddKey(f.Key);
+                }
+            }
+        }
+
+        return keys;
+    }
+
+    private List<FieldSuggestionItem> GetFieldSuggestions(string? query)
+    {
+        var liveMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var field in AllFields)
+        {
+            liveMap[field.Key] = field.DisplayValue;
+        }
+
+        var result = new List<FieldSuggestionItem>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        // 先放实时流里已产出的字段（带最新值提示），再补充协议规则中已定义但尚未收到数据的字段。
+        foreach (var field in AllFields)
+        {
+            if (seen.Add(field.Key))
+            {
+                result.Add(new FieldSuggestionItem(field.Key, field.DisplayValue));
+            }
+        }
+
+        foreach (var key in CollectProtocolFieldKeys())
+        {
+            if (seen.Add(key))
+            {
+                result.Add(new FieldSuggestionItem(key, "协议字段"));
+            }
+        }
+
+        var q = (query ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(q))
+        {
+            return result.Take(14).ToList();
+        }
+
+        return result
+            .Where(item => item.Key.Contains(q, StringComparison.OrdinalIgnoreCase))
+            .Take(14)
+            .ToList();
+    }
+
+    private Task OnColumnFieldKeyInputAsync(LogColumnConfig col, string suggestId, ChangeEventArgs e)
+    {
+        _activeFieldSuggestId = suggestId;
+        return UpdateColumnAsync(col, c => c.FieldKey = e.Value?.ToString() ?? string.Empty);
+    }
+
+    private Task PickColumnFieldKeyAsync(LogColumnConfig col, string fieldKey)
+    {
+        _activeFieldSuggestId = null;
+        return UpdateColumnAsync(col, c =>
+        {
+            c.FieldKey = fieldKey;
+            if (string.IsNullOrWhiteSpace(c.Header) || string.Equals(c.Header, "新列", StringComparison.Ordinal))
+            {
+                var dot = fieldKey.LastIndexOf('.');
+                c.Header = dot >= 0 && dot + 1 < fieldKey.Length ? fieldKey[(dot + 1)..] : fieldKey;
+            }
+        });
+    }
+
+    private Task OnRuleFieldKeyInputAsync(LogColorRule rule, string suggestId, ChangeEventArgs e)
+    {
+        _activeFieldSuggestId = suggestId;
+        return UpdateColorRuleAsync(rule, r => r.FieldKey = e.Value?.ToString() ?? string.Empty);
+    }
+
+    private Task PickRuleFieldKeyAsync(LogColorRule rule, string fieldKey)
+    {
+        _activeFieldSuggestId = null;
+        return UpdateColorRuleAsync(rule, r => r.FieldKey = fieldKey);
+    }
+
+    private Task ImportColumnsFromProtocolAsync()
+    {
+        var keys = CollectProtocolFieldKeys();
+        if (keys.Count == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        Config.LogColumns.Clear();
+        foreach (var key in keys)
+        {
+            var dot = key.LastIndexOf('.');
+            var header = dot >= 0 && dot + 1 < key.Length ? key[(dot + 1)..] : key;
+            Config.LogColumns.Add(new LogColumnConfig { Header = header, FieldKey = key });
+        }
+
+        return OnConfigChanged.InvokeAsync();
+    }
 
     private void OnConfigBackdropPointerDown() => _configBackdropPointerDown = true;
 
