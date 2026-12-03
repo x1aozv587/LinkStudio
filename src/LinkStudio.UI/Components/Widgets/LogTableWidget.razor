@@ -1,5 +1,6 @@
 @using System.Globalization
 @using System.Text
+@using LinkStudio.Core.Helper
 @using LinkStudio.Core.Protocols
 @using LinkStudio.Core.Protocols.Custom
 @using LinkStudio.Core.Workspaces
@@ -57,6 +58,13 @@
                    placeholder="搜索日志内容..."
                    value="@_searchText"
                    @oninput="OnSearchInput" />
+
+            <button type="button"
+                    class="ls-btn-subtle @(_isSendBarOpen ? "is-accent" : string.Empty)"
+                    title="展开协议封包发送栏（按当前画板 .lp 协议自动计算长度与 CRC 并下发）"
+                    @onclick="ToggleSendBar">
+                发送
+            </button>
 
             <button type="button"
                     class="ls-btn-subtle @(_isFullscreen ? "is-accent" : string.Empty)"
@@ -140,8 +148,9 @@
                         @foreach (var row in _renderedRows)
                         {
                             var rowColor = ResolveRowColor(row);
+                            var isTxRow = string.Equals(row.ProtocolName, "TX", StringComparison.Ordinal);
                             var isCopiedRow = ReferenceEquals(_copiedRow, row);
-                            <tr class="ls-copyable-row @(rowColor is not null ? $"ls-log-row-{rowColor}" : string.Empty)"
+                            <tr class="ls-copyable-row @(isTxRow ? "ls-log-row-tx" : (rowColor is not null ? $"ls-log-row-{rowColor}" : string.Empty))"
                                 @onclick="() => CopyRowAsync(row)">
                                 <td class="ls-field-time">
                                     <span>@DateTimeOffset.FromUnixTimeMilliseconds(row.TimestampMs).ToLocalTime().ToString("HH:mm:ss.fff")</span>
@@ -180,6 +189,199 @@
             </button>
         }
     </div>
+
+    @if (_isSendBarOpen)
+    {
+        var txTargets = BuildTxTargets();
+        var activeTarget = ResolveActiveTxTarget(txTargets);
+        var preview = BuildTxPreview(activeTarget);
+        <div class="ls-log-tx-bar">
+            @if (_isTxHistoryToastVisible && _txHistory.Count > 0)
+            {
+                <div class="ls-log-tx-history-toast" role="listbox" aria-label="发送历史记录">
+                    <div class="ls-send-history-head">
+                        <span>发送历史（↑ / ↓ 切换）</span>
+                        <span class="ls-mono">@(_txHistoryIndex >= 0 ? $"{_txHistoryIndex + 1} / {_txHistory.Count}" : $"共 {_txHistory.Count} 条")</span>
+                    </div>
+                    <div class="ls-send-history-list">
+                        @foreach (var item in GetTxHistoryPreviewItems())
+                        {
+                            var idxCopy = item.Index;
+                            <button type="button"
+                                    class="ls-send-history-item ls-mono @(idxCopy == _txHistoryIndex ? "is-active" : string.Empty)"
+                                    @onclick="() => ApplyTxHistoryItem(idxCopy)">
+                                <span class="ls-send-history-idx">#@(idxCopy + 1)</span>
+                                <span class="ls-send-history-text">@item.Preview</span>
+                            </button>
+                        }
+                    </div>
+                </div>
+            }
+
+            @if (_isTxPresetOpen)
+            {
+                <div class="ls-menu-backdrop" @onclick="() => _isTxPresetOpen = false"></div>
+                <div class="ls-log-tx-preset-popover" role="dialog" aria-label="日志表发送预设">
+                    <div class="ls-log-tx-preset-head">
+                        <span>快捷发送预设（随画板保存）</span>
+                        <button type="button" class="ls-icon-btn ls-icon-btn-sm" @onclick="() => _isTxPresetOpen = false">×</button>
+                    </div>
+                    <div class="ls-log-tx-preset-add">
+                        <input class="ls-input ls-sm-input"
+                               type="text"
+                               placeholder="预设名称（留空自动命名）"
+                               value="@_txPresetNameDraft"
+                               @oninput="e => _txPresetNameDraft = e.Value?.ToString() ?? string.Empty" />
+                        <button type="button"
+                                class="ls-btn-subtle is-accent"
+                                @onclick="() => SaveCurrentAsPresetAsync(activeTarget)">
+                            + 存当前
+                        </button>
+                    </div>
+                    @if (Config.LogTxPresets.Count == 0)
+                    {
+                        <div class="ls-log-tx-preset-empty">暂无预设，在发送框填好内容后点「+ 存当前」即可保存。</div>
+                    }
+                    else
+                    {
+                        <div class="ls-log-tx-preset-list">
+                            @for (var pIdx = 0; pIdx < Config.LogTxPresets.Count; pIdx++)
+                            {
+                                var preset = Config.LogTxPresets[pIdx];
+                                var pIdxCopy = pIdx;
+                                <div class="ls-log-tx-preset-item">
+                                    <div class="ls-log-tx-preset-info">
+                                        <span class="ls-log-tx-preset-name">@preset.Name</span>
+                                        <span class="ls-log-tx-preset-sub ls-mono">@FormatTxPresetSummary(preset)</span>
+                                    </div>
+                                    <div class="ls-log-tx-preset-btns">
+                                        <button type="button"
+                                                class="ls-btn-subtle"
+                                                title="填入发送栏"
+                                                @onclick="() => LoadTxPreset(preset)">
+                                            填
+                                        </button>
+                                        <button type="button"
+                                                class="ls-btn-subtle is-accent"
+                                                title="直接封包发送"
+                                                disabled="@(ActiveHub is null || !ActiveHub.IsDeviceOpen)"
+                                                @onclick="() => SendTxPresetAsync(preset, txTargets)">
+                                            发
+                                        </button>
+                                        <button type="button"
+                                                class="ls-icon-btn ls-icon-btn-sm ls-btn-danger-icon"
+                                                title="删除预设"
+                                                @onclick="() => DeleteTxPresetAsync(pIdxCopy)">
+                                            ×
+                                        </button>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+
+            <div class="ls-log-tx-row">
+                <LinkSelect TValue="string"
+                            Options="@(txTargets.Select(t => new LinkSelect<string>.SelectOption(t.Id, t.Label)).ToArray())"
+                            Value="@activeTarget.Id"
+                            ValueChanged="OnTxTargetChanged"
+                            CssClass="ls-log-tx-select"
+                            AriaLabel="选择协议发送命令" />
+
+                <div class="ls-log-tx-inputs">
+                    @if (activeTarget.Kind == TxTargetKind.RawText || activeTarget.Kind == TxTargetKind.RawHex)
+                    {
+                        <input class="ls-input ls-sm-input ls-mono ls-log-tx-main-input"
+                               type="text"
+                               placeholder="@(activeTarget.Kind == TxTargetKind.RawHex ? "输入 HEX 字节，如 AA 55 01，回车发送..." : "输入文本内容，回车发送...")"
+                               value="@_txRawInput"
+                               @oninput="e => _txRawInput = e.Value?.ToString() ?? string.Empty"
+                               @onkeydown="e => OnTxInputKeyDownAsync(e, activeTarget)" />
+                        @if (activeTarget.Kind == TxTargetKind.RawText)
+                        {
+                            <label class="ls-cmd-crlf-check ls-mono" title="发送时附加回车换行">
+                                <input type="checkbox" @bind="_txAppendCrLf" />
+                                <span>\r\n</span>
+                            </label>
+                        }
+                    }
+                    else if (activeTarget.FieldDefs.Count == 1)
+                    {
+                        var f = activeTarget.FieldDefs[0];
+                        <input class="ls-input ls-sm-input ls-mono ls-log-tx-main-input"
+                               type="text"
+                               placeholder="@($"输入 {f.Key}（{f.TypeHint}），回车自动按协议封包发送...")"
+                               value="@GetTxFieldValue(f.Key)"
+                               @oninput="e => SetTxFieldValue(f.Key, e.Value?.ToString() ?? string.Empty)"
+                               @onkeydown="e => OnTxInputKeyDownAsync(e, activeTarget)" />
+                        @if (activeTarget.SupportsCrLf)
+                        {
+                            <label class="ls-cmd-crlf-check ls-mono" title="封包计算长度与 CRC 前在文本末尾附加 \r\n">
+                                <input type="checkbox" @bind="_txAppendCrLf" />
+                                <span>\r\n</span>
+                            </label>
+                        }
+                    }
+                    else if (activeTarget.FieldDefs.Count > 1)
+                    {
+                        @foreach (var f in activeTarget.FieldDefs)
+                        {
+                            var fKey = f.Key;
+                            <label class="ls-log-tx-field-chip">
+                                <span class="ls-mono">@f.Key</span>
+                                <input class="ls-input ls-xs-input ls-mono"
+                                       type="text"
+                                       placeholder="@f.TypeHint"
+                                       value="@GetTxFieldValue(fKey)"
+                                       @oninput="e => SetTxFieldValue(fKey, e.Value?.ToString() ?? string.Empty)"
+                                       @onkeydown="e => OnTxInputKeyDownAsync(e, activeTarget)" />
+                            </label>
+                        }
+                    }
+                    else
+                    {
+                        <span class="ls-log-tx-empty-hint">该命令无载荷字段，直接点击发送即可封包下发</span>
+                    }
+                </div>
+
+                <button type="button"
+                        class="ls-btn-subtle @(_isTxPresetOpen ? "is-accent" : string.Empty)"
+                        title="管理或一键发送快捷预设"
+                        @onclick="() => _isTxPresetOpen = !_isTxPresetOpen">
+                    预设@(Config.LogTxPresets.Count > 0 ? $" ({Config.LogTxPresets.Count})" : string.Empty)
+                </button>
+
+                <button type="button"
+                        class="ls-btn-subtle is-accent"
+                        disabled="@(ActiveHub is null || !ActiveHub.IsDeviceOpen || !preview.Success || preview.Bytes.Length == 0)"
+                        @onclick="() => SendTxAsync(activeTarget)">
+                    发送
+                </button>
+            </div>
+
+            <div class="ls-log-tx-preview ls-mono">
+                @if (!string.IsNullOrEmpty(_txNotice))
+                {
+                    <span class="ls-cmd-status @(_txNoticeIsError ? "is-error" : "is-ok")">@_txNotice</span>
+                }
+                else if (preview.Success && preview.Bytes.Length > 0)
+                {
+                    <span class="ls-log-tx-preview-label">封包预览 (@preview.Bytes.Length B)：</span>
+                    <span class="ls-log-tx-preview-hex" title="@preview.HexPreview">@preview.HexPreview</span>
+                }
+                else if (!preview.Success && !string.IsNullOrEmpty(preview.ErrorMessage))
+                {
+                    <span class="ls-cmd-status is-error">@preview.ErrorMessage</span>
+                }
+                else
+                {
+                    <span class="ls-log-tx-preview-label">输入参数后实时预览自动封包 HEX（含长度与 CRC 校验）</span>
+                }
+            </div>
+        </div>
+    }
 
     @if (_isConfigOpen)
     {
@@ -439,6 +641,592 @@
     private string _searchText = string.Empty;
     private string? _activeFieldSuggestId;
 
+    // 协议封包发送栏状态
+    private bool _isSendBarOpen;
+    private string _selectedTxTargetId = string.Empty;
+    private string _txRawInput = string.Empty;
+    private bool _txAppendCrLf = true;
+    private readonly Dictionary<string, string> _txFieldValues = new(StringComparer.Ordinal);
+    private string? _txNotice;
+    private bool _txNoticeIsError;
+    private int _txNoticeVersion;
+
+    // 日志表发送历史（↑ / ↓ 翻阅）与快捷预设浮层状态
+    private sealed record TxHistoryEntry(
+        string TargetId,
+        string RawInput,
+        bool AppendCrLf,
+        Dictionary<string, string> FieldValues,
+        string Preview);
+
+    private readonly List<TxHistoryEntry> _txHistory = [];
+    private int _txHistoryIndex = -1;
+    private TxHistoryEntry? _txDraftBackup;
+    private bool _isTxHistoryToastVisible;
+    private int _txHistoryToastVersion;
+    private bool _isTxPresetOpen;
+    private string _txPresetNameDraft = string.Empty;
+
+    private enum TxTargetKind
+    {
+        BinaryCommand,
+        TextDelimited,
+        RawText,
+        RawHex
+    }
+
+    private sealed record TxFieldDef(string Key, string TypeHint, bool IsTextTail = false);
+
+    private sealed record TxTargetOption(
+        string Id,
+        string Label,
+        TxTargetKind Kind,
+        CustomProtocolRule? Rule,
+        int CommandId,
+        IReadOnlyList<TxFieldDef> FieldDefs,
+        bool SupportsCrLf = false);
+
+    private void ToggleSendBar()
+    {
+        _isSendBarOpen = !_isSendBarOpen;
+        _txNotice = null;
+    }
+
+    private List<TxTargetOption> BuildTxTargets()
+    {
+        var list = new List<TxTargetOption>();
+        var sendableRules = ProtocolRules
+            .Where(r => r.Enabled && !r.IsInnerOnly && r.Kind is CustomProtocolKind.BinaryFrame or CustomProtocolKind.TextDelimited)
+            .ToArray();
+        var showRulePrefix = sendableRules.Length > 1;
+
+        foreach (var rule in sendableRules)
+        {
+            if (rule.Kind == CustomProtocolKind.BinaryFrame)
+            {
+                if (rule.CommandRules.Count == 0)
+                {
+                    list.Add(new TxTargetOption(
+                        $"bin:{rule.Id}:0",
+                        showRulePrefix ? $"{rule.Name} · 默认帧" : "默认二进制帧",
+                        TxTargetKind.BinaryCommand,
+                        rule,
+                        0,
+                        []));
+                }
+                else
+                {
+                    foreach (var cmd in rule.CommandRules)
+                    {
+                        // 跳过仅用于接收流转发的命令（例如 0x06 日志输出），优先展示可主动下发的命令。
+                        if (!string.IsNullOrWhiteSpace(cmd.ForwardToRuleId))
+                        {
+                            continue;
+                        }
+
+                        var cmdLabel = string.IsNullOrWhiteSpace(cmd.Name)
+                            ? $"0x{cmd.CommandId:X2}"
+                            : $"0x{cmd.CommandId:X2} · {cmd.Name}";
+                        var fields = cmd.Fields
+                            .Select(f => new TxFieldDef(f.Key, FormatFieldTypeHint(f), f.DataType == BinaryFieldType.RestUtf8))
+                            .ToArray();
+                        var hasTextTail = fields.Any(f => f.IsTextTail);
+                        list.Add(new TxTargetOption(
+                            $"bin:{rule.Id}:{cmd.CommandId}",
+                            showRulePrefix ? $"{cmdLabel} ({rule.Name})" : cmdLabel,
+                            TxTargetKind.BinaryCommand,
+                            rule,
+                            cmd.CommandId,
+                            fields,
+                            SupportsCrLf: hasTextTail));
+                    }
+                }
+            }
+            else if (rule.Kind == CustomProtocolKind.TextDelimited)
+            {
+                var fields = rule.TextColumns
+                    .Select(c => new TxFieldDef(c.Key, c.Type.ToString()))
+                    .ToArray();
+                list.Add(new TxTargetOption(
+                    $"txt:{rule.Id}",
+                    $"{rule.Name} · 文本协议",
+                    TxTargetKind.TextDelimited,
+                    rule,
+                    0,
+                    fields,
+                    SupportsCrLf: true));
+            }
+        }
+
+        list.Add(new TxTargetOption("raw:text", "裸发文本 (UTF-8)", TxTargetKind.RawText, null, 0, [], SupportsCrLf: true));
+        list.Add(new TxTargetOption("raw:hex", "裸发 HEX", TxTargetKind.RawHex, null, 0, []));
+        return list;
+    }
+
+    private TxTargetOption ResolveActiveTxTarget(List<TxTargetOption> targets)
+    {
+        var matched = targets.FirstOrDefault(t => string.Equals(t.Id, _selectedTxTargetId, StringComparison.Ordinal));
+        if (matched is not null)
+        {
+            return matched;
+        }
+
+        _selectedTxTargetId = targets[0].Id;
+        return targets[0];
+    }
+
+    private void OnTxTargetChanged(string nextId)
+    {
+        _selectedTxTargetId = nextId;
+        _txNotice = null;
+    }
+
+    private string GetTxFieldValue(string key) =>
+        _txFieldValues.TryGetValue(key, out var val) ? val : string.Empty;
+
+    private void SetTxFieldValue(string key, string value)
+    {
+        _txFieldValues[key] = value;
+        _txNotice = null;
+    }
+
+    private ProtocolEncodeResult BuildTxPreview(TxTargetOption target)
+    {
+        if (target.Kind == TxTargetKind.RawText)
+        {
+            if (string.IsNullOrEmpty(_txRawInput))
+            {
+                return new ProtocolEncodeResult(true, [], string.Empty, null);
+            }
+
+            var text = _txAppendCrLf ? $"{_txRawInput}\r\n" : _txRawInput;
+            var bytes = Encoding.UTF8.GetBytes(text);
+            return new ProtocolEncodeResult(true, bytes, BitConverter.ToString(bytes).Replace("-", " ", StringComparison.Ordinal), null);
+        }
+
+        if (target.Kind == TxTargetKind.RawHex)
+        {
+            if (string.IsNullOrWhiteSpace(_txRawInput))
+            {
+                return new ProtocolEncodeResult(true, [], string.Empty, null);
+            }
+
+            if (!DataHelper.TryParseHex(_txRawInput, out var hexBytes, out var err))
+            {
+                return new ProtocolEncodeResult(false, [], string.Empty, err ?? "HEX 格式无效");
+            }
+
+            return new ProtocolEncodeResult(true, hexBytes, BitConverter.ToString(hexBytes).Replace("-", " ", StringComparison.Ordinal), null);
+        }
+
+        if (target.Rule is null)
+        {
+            return new ProtocolEncodeResult(false, [], string.Empty, "未找到对应协议规则");
+        }
+
+        if (target.Kind == TxTargetKind.BinaryCommand)
+        {
+            var effectiveValues = _txFieldValues;
+            if (_txAppendCrLf && target.SupportsCrLf)
+            {
+                // 勾选 \r\n 时，先在文本载荷末尾补齐 \r\n 再统一计算载荷长度与 CRC，确保固件 Shell/AT 解析器正确触发。
+                effectiveValues = new Dictionary<string, string>(_txFieldValues, StringComparer.Ordinal);
+                foreach (var f in target.FieldDefs)
+                {
+                    if (f.IsTextTail && effectiveValues.TryGetValue(f.Key, out var textVal) && !string.IsNullOrEmpty(textVal))
+                    {
+                        effectiveValues[f.Key] = textVal + "\r\n";
+                    }
+                }
+            }
+
+            return CustomProtocolEncoder.EncodeBinary(target.Rule, target.CommandId, effectiveValues);
+        }
+
+        return CustomProtocolEncoder.EncodeTextDelimited(target.Rule, _txFieldValues, appendCrLf: _txAppendCrLf);
+    }
+
+    private async Task OnTxInputKeyDownAsync(KeyboardEventArgs e, TxTargetOption target)
+    {
+        if (e.Key == "Enter")
+        {
+            await SendTxAsync(target);
+        }
+        else if (e.Key == "ArrowUp")
+        {
+            NavigateTxHistory(-1);
+        }
+        else if (e.Key == "ArrowDown")
+        {
+            NavigateTxHistory(1);
+        }
+        else if (e.Key == "Escape")
+        {
+            _isTxHistoryToastVisible = false;
+            _isTxPresetOpen = false;
+        }
+    }
+
+    private TxHistoryEntry CaptureCurrentTxDraft()
+    {
+        var copy = new Dictionary<string, string>(_txFieldValues, StringComparer.Ordinal);
+        var preview = !string.IsNullOrWhiteSpace(_txRawInput)
+            ? _txRawInput.Trim()
+            : string.Join(", ", copy.Values.Where(v => !string.IsNullOrWhiteSpace(v)));
+        return new TxHistoryEntry(_selectedTxTargetId, _txRawInput, _txAppendCrLf, copy, preview);
+    }
+
+    private void RestoreTxSnapshot(TxHistoryEntry entry)
+    {
+        if (!string.IsNullOrWhiteSpace(entry.TargetId))
+        {
+            _selectedTxTargetId = entry.TargetId;
+        }
+
+        _txRawInput = entry.RawInput;
+        _txAppendCrLf = entry.AppendCrLf;
+        _txFieldValues.Clear();
+        foreach (var kv in entry.FieldValues)
+        {
+            _txFieldValues[kv.Key] = kv.Value;
+        }
+    }
+
+    private void RecordTxHistory(TxTargetOption target)
+    {
+        var detail = target.Kind is TxTargetKind.RawText or TxTargetKind.RawHex
+            ? _txRawInput.Trim()
+            : string.Join(", ", target.FieldDefs.Select(f => GetTxFieldValue(f.Key)).Where(v => !string.IsNullOrWhiteSpace(v)));
+        var preview = $"[{target.Label}] {(string.IsNullOrEmpty(detail) ? "(无载荷)" : detail)}";
+        var entry = new TxHistoryEntry(
+            target.Id,
+            _txRawInput,
+            _txAppendCrLf,
+            new Dictionary<string, string>(_txFieldValues, StringComparer.Ordinal),
+            preview);
+
+        if (_txHistory.Count == 0 || !string.Equals(_txHistory[^1].Preview, entry.Preview, StringComparison.Ordinal))
+        {
+            _txHistory.Add(entry);
+            if (_txHistory.Count > 50)
+            {
+                _txHistory.RemoveAt(0);
+            }
+        }
+
+        _txHistoryIndex = -1;
+        _txDraftBackup = null;
+        _isTxHistoryToastVisible = false;
+    }
+
+    private void NavigateTxHistory(int delta)
+    {
+        if (_txHistory.Count == 0)
+        {
+            return;
+        }
+
+        if (delta < 0)
+        {
+            if (_txHistoryIndex < 0)
+            {
+                _txDraftBackup = CaptureCurrentTxDraft();
+                _txHistoryIndex = _txHistory.Count - 1;
+            }
+            else if (_txHistoryIndex > 0)
+            {
+                _txHistoryIndex--;
+            }
+
+            RestoreTxSnapshot(_txHistory[_txHistoryIndex]);
+            ShowTxHistoryToast();
+        }
+        else if (delta > 0 && _txHistoryIndex >= 0)
+        {
+            if (_txHistoryIndex < _txHistory.Count - 1)
+            {
+                _txHistoryIndex++;
+                RestoreTxSnapshot(_txHistory[_txHistoryIndex]);
+                ShowTxHistoryToast();
+            }
+            else
+            {
+                _txHistoryIndex = -1;
+                if (_txDraftBackup is not null)
+                {
+                    RestoreTxSnapshot(_txDraftBackup);
+                }
+                _isTxHistoryToastVisible = false;
+            }
+        }
+    }
+
+    private void ApplyTxHistoryItem(int index)
+    {
+        if (index < 0 || index >= _txHistory.Count)
+        {
+            return;
+        }
+
+        _txHistoryIndex = index;
+        RestoreTxSnapshot(_txHistory[index]);
+        _isTxHistoryToastVisible = false;
+    }
+
+    private void ShowTxHistoryToast()
+    {
+        var version = ++_txHistoryToastVersion;
+        _isTxHistoryToastVisible = true;
+        _ = AutoDismissTxHistoryToastAsync(version);
+    }
+
+    private async Task AutoDismissTxHistoryToastAsync(int version)
+    {
+        await Task.Delay(1800);
+        if (!_disposed && _txHistoryToastVersion == version)
+        {
+            _isTxHistoryToastVisible = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private IReadOnlyList<(int Index, string Preview)> GetTxHistoryPreviewItems()
+    {
+        var total = _txHistory.Count;
+        if (total == 0)
+        {
+            return [];
+        }
+
+        const int maxItems = 5;
+        var center = _txHistoryIndex >= 0 ? _txHistoryIndex : total - 1;
+        var start = Math.Clamp(center - 2, 0, Math.Max(0, total - maxItems));
+        var end = Math.Min(total - 1, start + maxItems - 1);
+        var list = new List<(int, string)>(end - start + 1);
+        for (var i = start; i <= end; i++)
+        {
+            list.Add((i, _txHistory[i].Preview));
+        }
+        return list;
+    }
+
+    private Task SaveCurrentAsPresetAsync(TxTargetOption activeTarget)
+    {
+        var detail = activeTarget.Kind is TxTargetKind.RawText or TxTargetKind.RawHex
+            ? _txRawInput.Trim()
+            : string.Join(" ", activeTarget.FieldDefs.Select(f => GetTxFieldValue(f.Key)).Where(v => !string.IsNullOrWhiteSpace(v)));
+        var autoName = string.IsNullOrWhiteSpace(detail) ? activeTarget.Label : detail;
+        var name = string.IsNullOrWhiteSpace(_txPresetNameDraft)
+            ? (autoName.Length > 20 ? autoName[..20] + "…" : autoName)
+            : _txPresetNameDraft.Trim();
+
+        Config.LogTxPresets.Add(new LogTxPresetConfig
+        {
+            Name = name,
+            TargetId = activeTarget.Id,
+            RawInput = _txRawInput,
+            AppendCrLf = _txAppendCrLf,
+            FieldValues = new Dictionary<string, string>(_txFieldValues, StringComparer.Ordinal)
+        });
+
+        _txPresetNameDraft = string.Empty;
+        ShowTxNotice($"已保存预设「{name}」✓", isError: false);
+        return OnConfigChanged.InvokeAsync();
+    }
+
+    private void LoadTxPreset(LogTxPresetConfig preset)
+    {
+        if (!string.IsNullOrWhiteSpace(preset.TargetId))
+        {
+            _selectedTxTargetId = preset.TargetId;
+        }
+
+        _txRawInput = preset.RawInput ?? string.Empty;
+        _txAppendCrLf = preset.AppendCrLf;
+        _txFieldValues.Clear();
+        if (preset.FieldValues is not null)
+        {
+            foreach (var kv in preset.FieldValues)
+            {
+                _txFieldValues[kv.Key] = kv.Value;
+            }
+        }
+
+        _isTxPresetOpen = false;
+    }
+
+    private async Task SendTxPresetAsync(LogTxPresetConfig preset, List<TxTargetOption> targets)
+    {
+        LoadTxPreset(preset);
+        var target = ResolveActiveTxTarget(targets);
+        await SendTxAsync(target);
+    }
+
+    private Task DeleteTxPresetAsync(int index)
+    {
+        if (index < 0 || index >= Config.LogTxPresets.Count)
+        {
+            return Task.CompletedTask;
+        }
+
+        Config.LogTxPresets.RemoveAt(index);
+        return OnConfigChanged.InvokeAsync();
+    }
+
+    private static string FormatTxPresetSummary(LogTxPresetConfig preset)
+    {
+        if (!string.IsNullOrWhiteSpace(preset.RawInput))
+        {
+            return preset.RawInput.Trim();
+        }
+
+        if (preset.FieldValues is { Count: > 0 })
+        {
+            var vals = preset.FieldValues.Values.Where(v => !string.IsNullOrWhiteSpace(v)).ToArray();
+            if (vals.Length > 0)
+            {
+                return string.Join(", ", vals);
+            }
+        }
+
+        return preset.TargetId;
+    }
+
+    private async Task SendTxAsync(TxTargetOption target)
+    {
+        if (ActiveHub is null || !ActiveHub.IsDeviceOpen)
+        {
+            ShowTxNotice("当前画板数据源未连接", isError: true);
+            return;
+        }
+
+        var encoded = BuildTxPreview(target);
+        if (!encoded.Success || encoded.Bytes.Length == 0)
+        {
+            ShowTxNotice(encoded.ErrorMessage ?? "待发送内容为空", isError: true);
+            return;
+        }
+
+        try
+        {
+            await ActiveHub.SendBytesAsync(encoded.Bytes);
+            RecordTxHistory(target);
+            AppendTxEchoFrame(target, encoded);
+            ShowTxNotice($"已封包发送 {encoded.Bytes.Length}B ✓", isError: false);
+        }
+        catch (Exception error)
+        {
+            Serilog.Log.Warning(error, "日志表协议封包发送失败");
+            ShowTxNotice($"发送失败：{error.Message}", isError: true);
+        }
+    }
+
+    private void AppendTxEchoFrame(TxTargetOption target, ProtocolEncodeResult encoded)
+    {
+        if (ActiveHub is null)
+        {
+            return;
+        }
+
+        string detail;
+        if (target.Kind == TxTargetKind.RawText)
+        {
+            detail = _txRawInput;
+        }
+        else if (target.Kind == TxTargetKind.RawHex)
+        {
+            detail = encoded.HexPreview;
+        }
+        else
+        {
+            var parts = target.FieldDefs
+                .Select(f => target.FieldDefs.Count == 1
+                    ? GetTxFieldValue(f.Key)
+                    : $"{f.Key}={GetTxFieldValue(f.Key)}")
+                .Where(s => !string.IsNullOrWhiteSpace(s));
+            detail = string.Join(", ", parts);
+        }
+
+        var summary = target.Kind is TxTargetKind.RawText or TxTargetKind.RawHex
+            ? $"→ [{target.Label}] {detail}"
+            : $"→ [{target.Label}] {(string.IsNullOrEmpty(detail) ? "(无载荷)" : detail)}  [{encoded.HexPreview}]";
+
+        var fields = new List<ParsedField>();
+        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
+        void AddField(string key, string value)
+        {
+            if (!string.IsNullOrWhiteSpace(key) && seenKeys.Add(key))
+            {
+                fields.Add(ParsedField.Text(key, value));
+            }
+        }
+
+        // 先写入本次发送的实际协议字段（如 shell.text）。
+        foreach (var f in target.FieldDefs)
+        {
+            AddField(f.Key, GetTxFieldValue(f.Key));
+        }
+
+        // 自动把 TX 标记与完整发送摘要映射到当前日志表已绑定的级别列与主文本列，确保日志表内立即可见。
+        var lvlCol = Config.LogColumns.FirstOrDefault(c =>
+            c.FieldKey.EndsWith(".lvl", StringComparison.OrdinalIgnoreCase)
+            || c.FieldKey.EndsWith(".level", StringComparison.OrdinalIgnoreCase));
+        if (lvlCol is not null)
+        {
+            AddField(lvlCol.FieldKey, "TX");
+        }
+
+        var primaryTextCol = Config.LogColumns.FirstOrDefault(c =>
+                c.FieldKey.EndsWith(".text", StringComparison.OrdinalIgnoreCase)
+                || c.FieldKey.EndsWith(".msg", StringComparison.OrdinalIgnoreCase))
+            ?? Config.LogColumns.LastOrDefault(c => !string.IsNullOrWhiteSpace(c.FieldKey));
+
+        if (primaryTextCol is not null)
+        {
+            // 若主文本列配置了逗号多字段（如 "log.text, shell.text"），写入其首个字段名即可命中展示。
+            var targetKey = SplitFieldKeys(primaryTextCol.FieldKey).FirstOrDefault() ?? primaryTextCol.FieldKey;
+            fields.RemoveAll(f => string.Equals(f.Key, targetKey, StringComparison.Ordinal));
+            seenKeys.Remove(targetKey);
+            AddField(targetKey, summary);
+        }
+
+        ActiveHub.AddParsedFrame(new ParsedFrame(
+            ChannelId: ActiveHub.ActiveDeviceName,
+            ProtocolName: "TX",
+            FrameType: "TX",
+            TimestampMs: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            IsValid: true,
+            RawText: encoded.HexPreview,
+            Fields: fields));
+    }
+
+    private void ShowTxNotice(string message, bool isError)
+    {
+        var version = ++_txNoticeVersion;
+        _txNotice = message;
+        _txNoticeIsError = isError;
+        _ = AutoDismissTxNoticeAsync(version, isError ? 3200 : 1800);
+    }
+
+    private async Task AutoDismissTxNoticeAsync(int version, int delayMs)
+    {
+        await Task.Delay(delayMs);
+        if (!_disposed && _txNoticeVersion == version)
+        {
+            _txNotice = null;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private static string FormatFieldTypeHint(BinaryFieldRule f) => f.DataType switch
+    {
+        BinaryFieldType.RestUtf8 => "文本",
+        BinaryFieldType.Utf8String => $"文本({f.Length}B)",
+        BinaryFieldType.HexBytes => f.Length > 0 ? $"HEX({f.Length}B)" : "HEX",
+        BinaryFieldType.BitField => $"bit{f.BitOffset}..{f.BitOffset + Math.Max(1, f.BitLength) - 1}",
+        _ => f.DataType.ToString()
+    };
+
     private sealed record FieldSuggestionItem(string Key, string Hint);
 
     private bool HasProtocolDeclaredFields() => CollectProtocolFieldKeys().Count > 0;
@@ -502,11 +1290,12 @@
 
     private List<FieldSuggestionItem> GetFieldSuggestions(string? query)
     {
-        var liveMap = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var field in AllFields)
-        {
-            liveMap[field.Key] = field.DisplayValue;
-        }
+        var raw = query ?? string.Empty;
+        var lastComma = raw.LastIndexOf(',');
+        var existingBeforeComma = lastComma >= 0
+            ? SplitFieldKeys(raw[..lastComma]).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var q = (lastComma >= 0 ? raw[(lastComma + 1)..] : raw).Trim();
 
         var result = new List<FieldSuggestionItem>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -514,6 +1303,11 @@
         // 先放实时流里已产出的字段（带最新值提示），再补充协议规则中已定义但尚未收到数据的字段。
         foreach (var field in AllFields)
         {
+            if (existingBeforeComma.Contains(field.Key))
+            {
+                continue;
+            }
+
             if (seen.Add(field.Key))
             {
                 result.Add(new FieldSuggestionItem(field.Key, field.DisplayValue));
@@ -522,13 +1316,17 @@
 
         foreach (var key in CollectProtocolFieldKeys())
         {
+            if (existingBeforeComma.Contains(key))
+            {
+                continue;
+            }
+
             if (seen.Add(key))
             {
                 result.Add(new FieldSuggestionItem(key, "协议字段"));
             }
         }
 
-        var q = (query ?? string.Empty).Trim();
         if (string.IsNullOrEmpty(q))
         {
             return result.Take(14).ToList();
@@ -551,7 +1349,18 @@
         _activeFieldSuggestId = null;
         return UpdateColumnAsync(col, c =>
         {
-            c.FieldKey = fieldKey;
+            var current = c.FieldKey ?? string.Empty;
+            var lastComma = current.LastIndexOf(',');
+            if (lastComma >= 0)
+            {
+                var prefix = current[..(lastComma + 1)].TrimEnd();
+                c.FieldKey = $"{prefix} {fieldKey}";
+            }
+            else
+            {
+                c.FieldKey = fieldKey;
+            }
+
             if (string.IsNullOrWhiteSpace(c.Header) || string.Equals(c.Header, "新列", StringComparison.Ordinal))
             {
                 var dot = fieldKey.LastIndexOf('.');
@@ -789,8 +1598,7 @@
         }
 
         var boundKeys = Config.LogColumns
-            .Select(c => c.FieldKey)
-            .Where(k => !string.IsNullOrWhiteSpace(k))
+            .SelectMany(c => SplitFieldKeys(c.FieldKey))
             .ToHashSet(StringComparer.Ordinal);
 
         if (boundKeys.Count == 0)
@@ -911,10 +1719,49 @@
         return dot >= 0 && dot < key.Length - 1 ? key[(dot + 1)..] : key;
     }
 
+    private static IEnumerable<string> SplitFieldKeys(string? rawFieldKey)
+    {
+        if (string.IsNullOrWhiteSpace(rawFieldKey))
+        {
+            yield break;
+        }
+
+        if (!rawFieldKey.Contains(',', StringComparison.Ordinal))
+        {
+            yield return rawFieldKey.Trim();
+            yield break;
+        }
+
+        foreach (var part in rawFieldKey.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!string.IsNullOrEmpty(part))
+            {
+                yield return part;
+            }
+        }
+    }
+
     private static ParsedField? FindField(ParsedFrame frame, string fieldKey)
     {
         if (string.IsNullOrWhiteSpace(fieldKey))
         {
+            return null;
+        }
+
+        // 支持用逗号配置多字段回退（如 "log.text, shell.text"），让不同命令的文本内容合并显示在同一列。
+        if (fieldKey.Contains(',', StringComparison.Ordinal))
+        {
+            foreach (var candidate in SplitFieldKeys(fieldKey))
+            {
+                for (var i = 0; i < frame.Fields.Count; i++)
+                {
+                    if (string.Equals(frame.Fields[i].Key, candidate, StringComparison.Ordinal))
+                    {
+                        return frame.Fields[i];
+                    }
+                }
+            }
+
             return null;
         }
 

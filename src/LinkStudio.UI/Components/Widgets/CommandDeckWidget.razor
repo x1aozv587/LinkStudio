@@ -1,5 +1,6 @@
 @using System.Text
 @using LinkStudio.Core.Helper
+@using LinkStudio.Core.Protocols.Custom
 @using LinkStudio.Core.Workspaces
 @implements IDisposable
 
@@ -40,7 +41,9 @@
                         @onclick="() => SendCommandAsync(btn)">
                     <span class="ls-cmd-btn-label">@(string.IsNullOrWhiteSpace(btn.Label) ? "未命名指令" : btn.Label)</span>
                     <span class="ls-cmd-btn-meta ls-mono">
-                        @(btn.IsHex ? "HEX" : "TXT")
+                        @(!string.IsNullOrWhiteSpace(btn.ProtocolRuleId)
+                            ? $"协议 0x{(btn.ProtocolCommandId ?? 0):X2}"
+                            : (btn.IsHex ? "HEX" : "TXT"))
                         @if (isSent)
                         {
                             <span class="ls-field-copied-tag" aria-label="已发送">✓</span>
@@ -110,10 +113,10 @@
                                 <div class="ls-proto-col-row">
                                     <input class="ls-input ls-sm-input ls-mono"
                                            type="text"
-                                           placeholder="@(btn.IsHex ? "HEX 字节，如 AA 55 01 00" : "文本指令，如 AT+STATUS?")"
+                                           placeholder="@(!string.IsNullOrWhiteSpace(btn.ProtocolRuleId) ? "协议参数（单字段直接填文本/HEX，多字段可用 key=val;key2=val2）" : (btn.IsHex ? "HEX 字节，如 AA 55 01 00" : "文本指令，如 AT+STATUS?"))"
                                            value="@btn.Payload"
                                            @oninput="e => UpdateButtonAsync(btn, b => b.Payload = e.Value?.ToString() ?? string.Empty)" />
-                                    @if (!btn.IsHex)
+                                    @if (string.IsNullOrWhiteSpace(btn.ProtocolRuleId) && !btn.IsHex)
                                     {
                                         <label class="ls-cmd-crlf-check ls-mono">
                                             <input type="checkbox"
@@ -123,6 +126,22 @@
                                         </label>
                                     }
                                 </div>
+
+                                @{
+                                    var protoOptions = BuildProtocolBindOptions();
+                                }
+                                @if (protoOptions.Count > 1)
+                                {
+                                    <div class="ls-proto-col-row">
+                                        <span class="ls-inline-label">封包协议</span>
+                                        <LinkSelect TValue="string"
+                                                    Options="protoOptions"
+                                                    Value="@GetButtonProtocolKey(btn)"
+                                                    ValueChanged="v => OnButtonProtocolChangedAsync(btn, v)"
+                                                    CssClass="ls-type-select"
+                                                    AriaLabel="绑定封包协议" />
+                                    </div>
+                                }
                             </div>
                         }
                     </div>
@@ -154,6 +173,9 @@
 
     [Parameter, EditorRequired]
     public TerminalSessionHub ActiveHub { get; set; } = default!;
+
+    [Parameter]
+    public IReadOnlyList<CustomProtocolRule> ProtocolRules { get; set; } = [];
 
     [Parameter]
     public EventCallback OnConfigChanged { get; set; }
@@ -189,7 +211,29 @@
         }
 
         byte[] payloadBytes;
-        if (btn.IsHex)
+        if (!string.IsNullOrWhiteSpace(btn.ProtocolRuleId))
+        {
+            var rule = ProtocolRules.FirstOrDefault(r => string.Equals(r.Id, btn.ProtocolRuleId, StringComparison.Ordinal));
+            if (rule is null)
+            {
+                await ShowStatusAsync("绑定的协议规则不存在", isError: true);
+                return;
+            }
+
+            var cmdId = btn.ProtocolCommandId ?? 0;
+            var values = ParseButtonProtocolValues(rule, cmdId, btn.Payload);
+            var encoded = rule.Kind == CustomProtocolKind.BinaryFrame
+                ? CustomProtocolEncoder.EncodeBinary(rule, cmdId, values)
+                : CustomProtocolEncoder.EncodeTextDelimited(rule, values, btn.AppendCrLf);
+            if (!encoded.Success || encoded.Bytes.Length == 0)
+            {
+                await ShowStatusAsync(encoded.ErrorMessage ?? "协议封包失败", isError: true);
+                return;
+            }
+
+            payloadBytes = encoded.Bytes;
+        }
+        else if (btn.IsHex)
         {
             if (!DataHelper.TryParseHex(btn.Payload, out payloadBytes, out var error) || payloadBytes.Length == 0)
             {
@@ -245,6 +289,92 @@
         {
             // 连续点击发送时由新提示接管。
         }
+    }
+
+    private List<LinkSelect<string>.SelectOption> BuildProtocolBindOptions()
+    {
+        var opts = new List<LinkSelect<string>.SelectOption> { new(string.Empty, "不套用协议（裸发）") };
+        var sendableRules = ProtocolRules
+            .Where(r => r.Enabled && !r.IsInnerOnly && r.Kind is CustomProtocolKind.BinaryFrame or CustomProtocolKind.TextDelimited)
+            .ToArray();
+        var showRulePrefix = sendableRules.Length > 1;
+
+        foreach (var rule in sendableRules)
+        {
+            if (rule.Kind == CustomProtocolKind.BinaryFrame)
+            {
+                foreach (var cmd in rule.CommandRules)
+                {
+                    if (!string.IsNullOrWhiteSpace(cmd.ForwardToRuleId))
+                    {
+                        continue;
+                    }
+
+                    var cmdLabel = string.IsNullOrWhiteSpace(cmd.Name)
+                        ? $"0x{cmd.CommandId:X2}"
+                        : $"0x{cmd.CommandId:X2} · {cmd.Name}";
+                    opts.Add(new($"{rule.Id}:{cmd.CommandId}", showRulePrefix ? $"{cmdLabel} ({rule.Name})" : cmdLabel));
+                }
+            }
+            else if (rule.Kind == CustomProtocolKind.TextDelimited)
+            {
+                opts.Add(new($"{rule.Id}:0", $"{rule.Name} · 文本协议"));
+            }
+        }
+
+        return opts;
+    }
+
+    private static string GetButtonProtocolKey(CommandButtonConfig btn) =>
+        string.IsNullOrWhiteSpace(btn.ProtocolRuleId) ? string.Empty : $"{btn.ProtocolRuleId}:{btn.ProtocolCommandId ?? 0}";
+
+    private Task OnButtonProtocolChangedAsync(CommandButtonConfig btn, string value)
+    {
+        return UpdateButtonAsync(btn, b =>
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                b.ProtocolRuleId = null;
+                b.ProtocolCommandId = null;
+                return;
+            }
+
+            var sep = value.LastIndexOf(':');
+            if (sep > 0 && int.TryParse(value[(sep + 1)..], out var cmdId))
+            {
+                b.ProtocolRuleId = value[..sep];
+                b.ProtocolCommandId = cmdId;
+            }
+        });
+    }
+
+    private static Dictionary<string, string> ParseButtonProtocolValues(CustomProtocolRule rule, int cmdId, string rawInput)
+    {
+        var dict = new Dictionary<string, string>(StringComparer.Ordinal);
+        var fields = rule.Kind == CustomProtocolKind.BinaryFrame
+            ? rule.CommandRules.FirstOrDefault(c => c.CommandId == cmdId)?.Fields.Select(f => f.Key).ToList() ?? []
+            : rule.TextColumns.Select(c => c.Key).ToList();
+
+        if (fields.Count == 1)
+        {
+            dict[fields[0]] = rawInput ?? string.Empty;
+            return dict;
+        }
+
+        if (!string.IsNullOrWhiteSpace(rawInput))
+        {
+            var pairs = rawInput.Split([';', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            foreach (var pair in pairs)
+            {
+                var eq = pair.IndexOf('=');
+                if (eq > 0)
+                {
+                    dict[pair[..eq].Trim()] = pair[(eq + 1)..].Trim();
+                }
+            }
+        }
+
+        return dict;
     }
 
     private Task AddButtonAsync()

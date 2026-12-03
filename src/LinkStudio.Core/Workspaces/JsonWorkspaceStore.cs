@@ -226,6 +226,8 @@ namespace LinkStudio.Core.Workspaces
                 widget.BoundFields ??= [];
                 widget.LogColumns ??= [];
                 widget.LogColorRules ??= [];
+                widget.CommandButtons ??= [];
+                widget.LogTxPresets ??= [];
             }
         }
 
