@@ -207,5 +207,114 @@ namespace LinkStudio.Core.Tests
             Assert.Equal(0x0808, firstMap["log.tag"].NumberValue);
             Assert.Equal("4C240080", firstMap["log.fmtAddr"].DisplayValue);
         }
+
+        [Fact]
+        public void CustomProtocolEncoder_EvsdkShellCommandMatchesCrc16XmodemAndRoundTrips()
+        {
+            var rules = ProtocolPresetLibrary.LoadPresetRules("evsdk-pack.lp");
+            var outer = rules[0];
+
+            var encoded = CustomProtocolEncoder.EncodeBinary(
+                outer,
+                commandId: 0x03,
+                fieldValues: new Dictionary<string, string> { ["shell.text"] = "help" });
+
+            Assert.True(encoded.Success, encoded.ErrorMessage);
+            Assert.Equal(8, encoded.Bytes.Length);
+            Assert.Equal(0x03, encoded.Bytes[0]);
+            Assert.Equal(4, encoded.Bytes[3]);
+            Assert.Equal("help", Encoding.UTF8.GetString(encoded.Bytes, 4, 4));
+
+            var expectedCrc = BinaryChecksum.Compute(Encoding.UTF8.GetBytes("help"), BinaryChecksumKind.Crc16Xmodem);
+            Assert.Equal((byte)(expectedCrc & 0xFF), encoded.Bytes[1]);
+            Assert.Equal((byte)(expectedCrc >> 8), encoded.Bytes[2]);
+
+            // 反向喂回 BinaryFramer + ConfigurableBinaryParser，验证收发 100% 对称闭环。
+            var framer = new BinaryFramer(rules);
+            var parser = new ConfigurableBinaryParser(rules);
+            var frames = framer.Feed(encoded.Bytes, 2000, "cdc-1");
+            Assert.Single(frames);
+            Assert.True(parser.TryParse(frames[0], out var parsed));
+            Assert.NotNull(parsed);
+            Assert.True(parsed!.IsValid);
+            Assert.Equal("help", parsed.Fields.First(f => f.Key == "shell.text").DisplayValue);
+        }
+
+        [Fact]
+        public void CustomProtocolEncoder_BinaryWithBitFieldEnumAndScaleRoundTrips()
+        {
+            var rule = new CustomProtocolRule
+            {
+                Name = "位域与缩放测试",
+                Kind = CustomProtocolKind.BinaryFrame,
+                SyncHeaderHex = "AA 55",
+                CmdOffset = 2,
+                CmdSize = 1,
+                LengthOffset = 3,
+                LengthSize = 1,
+                PayloadOffset = 4,
+                ChecksumKind = BinaryChecksumKind.Crc16Modbus,
+                ChecksumAtEnd = true,
+                CommandRules =
+                [
+                    new BinaryCommandRule
+                    {
+                        CommandId = 0x12,
+                        Name = "控制命令",
+                        Fields =
+                        [
+                            new BinaryFieldRule
+                            {
+                                Key = "ctrl.en",
+                                Offset = 0,
+                                DataType = BinaryFieldType.BitField,
+                                BitOffset = 0,
+                                BitLength = 1,
+                                EnumMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["0"] = "OFF", ["1"] = "ON" }
+                            },
+                            new BinaryFieldRule
+                            {
+                                Key = "ctrl.mode",
+                                Offset = 0,
+                                DataType = BinaryFieldType.BitField,
+                                BitOffset = 1,
+                                BitLength = 3
+                            },
+                            new BinaryFieldRule
+                            {
+                                Key = "ctrl.ax",
+                                Offset = 1,
+                                DataType = BinaryFieldType.Int16,
+                                Scale = 0.001
+                            }
+                        ]
+                    }
+                ]
+            };
+
+            var encoded = CustomProtocolEncoder.EncodeBinary(
+                rule,
+                commandId: 0x12,
+                fieldValues: new Dictionary<string, string>
+                {
+                    ["ctrl.en"] = "ON",
+                    ["ctrl.mode"] = "5",
+                    ["ctrl.ax"] = "-1.25"
+                });
+
+            Assert.True(encoded.Success, encoded.ErrorMessage);
+            var framer = new BinaryFramer([rule]);
+            var parser = new ConfigurableBinaryParser([rule]);
+            var frames = framer.Feed(encoded.Bytes, 3000, "com-1");
+            Assert.Single(frames);
+            Assert.True(parser.TryParse(frames[0], out var parsed));
+            Assert.NotNull(parsed);
+            Assert.True(parsed!.IsValid);
+
+            var map = parsed.Fields.ToDictionary(f => f.Key);
+            Assert.Equal("ON", map["ctrl.en"].DisplayValue);
+            Assert.Equal(5, map["ctrl.mode"].NumberValue);
+            Assert.Equal(-1.25, map["ctrl.ax"].NumberValue!.Value, 6);
+        }
     }
 }
