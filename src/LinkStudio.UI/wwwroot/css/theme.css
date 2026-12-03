@@ -5899,15 +5899,16 @@ input[type="number"] {
     flex: 1;
     min-height: 0;
     height: 100%;
-    padding: 12px;
+    padding: 10px;
     display: flex;
     flex-direction: column;
-    overflow: auto;
+    overflow: hidden;
 }
 
 .ls-detached-widget-stage {
     flex: 1;
     min-height: 0;
+    height: 100%;
     display: flex;
     flex-direction: column;
 }
@@ -5915,6 +5916,18 @@ input[type="number"] {
 .ls-detached-widget-stage > * {
     flex: 1;
     min-height: 0;
+    height: 100%;
+    max-height: none !important;
+}
+
+.ls-detached-widget-stage .ls-widget-card {
+    height: 100%;
+    max-height: none !important;
+}
+
+.ls-detached-widget-stage .ls-kpi-group-widget,
+.ls-detached-widget-stage .ls-cmd-deck-widget {
+    overflow: auto;
 }
 
 .ls-detached-missing {
@@ -5926,4 +5939,157 @@ input[type="number"] {
     gap: 8px;
     padding: 32px;
     text-align: center;
+}
+
+/* ===== 自定义日志表搜索体验升级（高亮定位 / 仅看命中行 / 正则与大小写） ===== */
+
+.ls-log-search-box {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 30px;
+    padding: 0 4px 0 8px;
+    border-radius: 8px;
+    border: 1px solid var(--ls-border);
+    background: var(--ls-bg-surface);
+    transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.ls-log-search-box:focus-within {
+    border-color: var(--ls-accent);
+    box-shadow: 0 0 0 2px var(--ls-accent-ring);
+}
+
+.ls-log-search-box.is-invalid {
+    border-color: #DC2626;
+    box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.18);
+}
+
+.ls-log-search-input {
+    width: 148px;
+    min-width: 96px;
+    height: 100%;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--ls-text-primary);
+    font-size: 12px;
+}
+
+.ls-log-search-box.has-query .ls-log-search-input {
+    width: 168px;
+}
+
+.ls-log-search-input::placeholder {
+    color: var(--ls-text-muted);
+}
+
+.ls-log-search-count {
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ls-accent);
+    background: var(--ls-accent-soft);
+    white-space: nowrap;
+}
+
+.ls-log-search-count.is-empty {
+    color: #DC2626;
+    background: rgba(239, 68, 68, 0.12);
+}
+
+.ls-log-search-btn {
+    min-width: 22px;
+    height: 22px;
+    padding: 0 4px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ls-text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.ls-log-search-btn:hover:not(:disabled) {
+    background: var(--ls-bg-elevated);
+    color: var(--ls-text-primary);
+}
+
+.ls-log-search-btn.is-active {
+    background: var(--ls-accent-soft);
+    color: var(--ls-accent);
+    border-color: var(--ls-accent-ring);
+}
+
+.ls-log-search-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.ls-log-search-clear {
+    font-size: 13px;
+}
+
+.ls-log-search-word {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.ls-log-search-mode {
+    height: 22px;
+    padding: 0 7px;
+    border: 1px solid var(--ls-border);
+    border-radius: 5px;
+    background: var(--ls-bg-elevated);
+    color: var(--ls-text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.ls-log-search-mode:hover {
+    border-color: var(--ls-accent);
+    color: var(--ls-accent);
+}
+
+.ls-log-search-mode.is-active {
+    background: var(--ls-accent-soft);
+    color: var(--ls-accent);
+    border-color: var(--ls-accent-ring);
+}
+
+.ls-log-row-search-hit td {
+    background: rgba(245, 158, 11, 0.08);
+}
+
+.ls-log-row-search-active td {
+    background: color-mix(in srgb, var(--ls-accent) 13%, transparent);
+}
+
+.ls-log-row-search-active td:first-child {
+    box-shadow: inset 3px 0 0 var(--ls-accent);
+}
+
+.ls-log-search-mark {
+    padding: 0 2px;
+    border-radius: 3px;
+    background: rgba(245, 158, 11, 0.32);
+    color: inherit;
+    font-weight: 600;
+}
+
+.ls-log-search-mark.is-active {
+    background: #F59E0B;
+    color: #111827;
+    box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.45);
 }

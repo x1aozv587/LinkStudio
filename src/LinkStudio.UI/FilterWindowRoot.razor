@@ -107,17 +107,24 @@
                         </div>
 
                         <button type="button"
-                                class="ls-pill-toggle @(rule.IsRegex ? "is-active" : string.Empty)"
-                                title="正则表达式模式"
-                                @onclick="() => ToggleRuleRegex(rule.Id)">
-                            .*
-                        </button>
-
-                        <button type="button"
                                 class="ls-pill-toggle @(rule.MatchCase ? "is-active" : string.Empty)"
                                 title="区分大小写"
                                 @onclick="() => ToggleRuleCase(rule.Id)">
                             Aa
+                        </button>
+
+                        <button type="button"
+                                class="ls-pill-toggle ls-log-search-word @(rule.WholeWord ? "is-active" : string.Empty)"
+                                title="全字匹配"
+                                @onclick="() => ToggleRuleWholeWord(rule.Id)">
+                            ab
+                        </button>
+
+                        <button type="button"
+                                class="ls-pill-toggle @(rule.IsRegex ? "is-active" : string.Empty)"
+                                title="正则表达式模式"
+                                @onclick="() => ToggleRuleRegex(rule.Id)">
+                            .*
                         </button>
 
                         <button type="button"
@@ -468,6 +475,11 @@
     private void ToggleRuleCase(Guid id)
     {
         SessionHub.UpdateRule(id, r => r.MatchCase = !r.MatchCase);
+    }
+
+    private void ToggleRuleWholeWord(Guid id)
+    {
+        SessionHub.UpdateRule(id, r => r.WholeWord = !r.WholeWord);
     }
 
     private void CycleRuleColor(Guid id)
