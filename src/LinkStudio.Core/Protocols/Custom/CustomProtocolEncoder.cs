@@ -29,6 +29,12 @@ namespace LinkStudio.Core.Protocols.Custom
                 return Fail("当前规则不是二进制帧类型。");
             }
 
+            // 二进制协议 2.0：若规则包含树状节点定义，直接走对称 BinaryTreeCodec 编码。
+            if (rule.BinaryNodes.Count > 0)
+            {
+                return BinaryTreeCodec.Encode(rule.BinaryNodes, fieldValues);
+            }
+
             var cmdRule = rule.CmdSize > 0
                 ? rule.CommandRules.FirstOrDefault(c => c.CommandId == commandId)
                 : rule.CommandRules.FirstOrDefault();

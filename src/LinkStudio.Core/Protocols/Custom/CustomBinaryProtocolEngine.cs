@@ -390,6 +390,36 @@ namespace LinkStudio.Core.Protocols.Custom
                 for (var rIdx = 0; rIdx < binaryRules.Length; rIdx++)
                 {
                     var rule = binaryRules[rIdx];
+                    if (rule.BinaryNodes.Count > 0)
+                    {
+                        if (!BinaryTreeCodec.TryDetermineFrameLength(rule.BinaryNodes, span, out var treeLen, out var invalidHeader))
+                        {
+                            if (!invalidHeader)
+                            {
+                                needMoreBytes = true;
+                            }
+
+                            continue;
+                        }
+
+                        if (span.Length < treeLen)
+                        {
+                            needMoreBytes = true;
+                            continue;
+                        }
+
+                        var treeDecode = BinaryTreeCodec.Decode(rule.BinaryNodes, span[..treeLen]);
+                        if (treeDecode.Success)
+                        {
+                            matchedFrameLen = treeLen;
+                            matchedPayloadLen = treeLen;
+                            matchedRule = rule;
+                            break;
+                        }
+
+                        continue;
+                    }
+
                     var sync = CustomBinaryProtocolEngine.ParseSyncHeader(rule.SyncHeaderHex);
                     if (sync.Length > 0)
                     {
@@ -566,12 +596,35 @@ namespace LinkStudio.Core.Protocols.Custom
             // 优先匹配带同步帧头的规则，避免无帧头外层规则抢先误匹配内层帧。
             var ordered = rules
                 .Where(r => r.Enabled && r.Kind == CustomProtocolKind.BinaryFrame)
-                .OrderByDescending(r => CustomBinaryProtocolEngine.ParseSyncHeader(r.SyncHeaderHex).Length > 0)
+                .OrderByDescending(r => r.BinaryNodes.Count > 0
+                    ? BinaryTreeCodec.GetLeadingSyncBytes(r.BinaryNodes).Length > 0
+                    : CustomBinaryProtocolEngine.ParseSyncHeader(r.SyncHeaderHex).Length > 0)
                 .ToArray();
 
             for (var i = 0; i < ordered.Length; i++)
             {
                 var rule = ordered[i];
+                if (rule.BinaryNodes.Count > 0)
+                {
+                    var treeResult = BinaryTreeCodec.Decode(rule.BinaryNodes, span);
+                    if (!treeResult.Success && treeResult.ChecksumValid)
+                    {
+                        continue;
+                    }
+
+                    var treeRawHex = BitConverter.ToString(span.ToArray()).Replace("-", " ", StringComparison.Ordinal);
+                    parsed = new ParsedFrame(
+                        ProtocolName: string.IsNullOrWhiteSpace(rule.Name) ? "CustomBinary" : rule.Name,
+                        FrameType: treeResult.Success ? rule.Name : "CRC_ERR",
+                        TimestampMs: frame.TimestampMs,
+                        ChannelId: frame.ChannelId,
+                        RawText: treeRawHex,
+                        IsValid: treeResult.Success,
+                        ErrorMessage: treeResult.ErrorMessage,
+                        Fields: treeResult.Fields);
+                    return true;
+                }
+
                 var sync = CustomBinaryProtocolEngine.ParseSyncHeader(rule.SyncHeaderHex);
                 if (sync.Length > 0 && (span.Length < sync.Length || !span[..sync.Length].SequenceEqual(sync)))
                 {
