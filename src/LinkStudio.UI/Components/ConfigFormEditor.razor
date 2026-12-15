@@ -1,0 +1,675 @@
+@using System.Globalization
+@using System.Text.Json
+@using LinkStudio.Core.Protocols.Custom
+@using LinkStudio.Core.Workspaces
+
+<div class="ls-cf-editor">
+    <div class="ls-cf-editor-topbar">
+        <div class="ls-cf-editor-tabs">
+            <button type="button" class="ls-btn-subtle @(!_jsonMode ? "is-accent" : string.Empty)" @onclick="SwitchToVisual">可视化配置</button>
+            <button type="button" class="ls-btn-subtle @(_jsonMode ? "is-accent" : string.Empty)" @onclick="SwitchToJson">JSON 源码</button>
+        </div>
+
+        @if (ProtocolRules.Count > 0 && !_jsonMode)
+        {
+            <div class="ls-cf-import-bar">
+                <LinkSelect TValue="string"
+                            Options="BuildImportRuleOptions()"
+                            Value="@_importRuleId"
+                            ValueChanged="v => _importRuleId = v"
+                            CssClass="ls-cf-import-select"
+                            AriaLabel="选择要导入的协议规则" />
+                <button type="button"
+                        class="ls-btn-subtle is-accent"
+                        disabled="@string.IsNullOrEmpty(_importRuleId)"
+                        @onclick="ImportFromProtocolRuleAsync">
+                    + 从 .lp 生成表单
+                </button>
+            </div>
+        }
+    </div>
+
+    @if (_jsonMode)
+    {
+        <div class="ls-cf-json-pane">
+            @if (!string.IsNullOrEmpty(_jsonError))
+            {
+                <div class="ls-bt-decode-summary is-bad">@_jsonError</div>
+            }
+            <textarea class="ls-input ls-mono ls-cf-json-area"
+                      rows="18"
+                      value="@_jsonText"
+                      @oninput="e => _jsonText = e.Value?.ToString() ?? string.Empty"></textarea>
+            <div class="ls-cf-json-actions">
+                <button type="button" class="ls-btn-subtle is-accent" @onclick="ApplyJsonAsync">应用 JSON 到表单</button>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="ls-cf-editor-split">
+            <!-- 左侧：分组列表 -->
+            <div class="ls-cf-sec-list-pane">
+                <div class="ls-bt-section-head">
+                    <span class="ls-bt-section-title">参数分组（@Spec.Sections.Count）</span>
+                    <button type="button" class="ls-link-btn" @onclick="AddSectionAsync">+ 新建分组</button>
+                </div>
+
+                @if (Spec.Sections.Count == 0)
+                {
+                    <div class="ls-bt-empty">点击「+ 新建分组」或右上角「+ 从 .lp 生成表单」。</div>
+                }
+                else
+                {
+                    <div class="ls-cf-sec-list">
+                        @for (var i = 0; i < Spec.Sections.Count; i++)
+                        {
+                            var sec = Spec.Sections[i];
+                            var idx = i;
+                            var isSel = string.Equals(_selectedSectionId, sec.Id, StringComparison.Ordinal);
+                            <div @key="sec.Id"
+                                 class="ls-cf-sec-item @(isSel ? "is-selected" : string.Empty)"
+                                 @onclick="() => _selectedSectionId = sec.Id">
+                                <div class="ls-cf-sec-item-main">
+                                    <strong>@(string.IsNullOrWhiteSpace(sec.Title) ? "未命名分组" : sec.Title)</strong>
+                                    <span class="ls-mono">@FormatLayoutBrief(sec)</span>
+                                </div>
+                                <div class="ls-cf-sec-item-ops" @onclick:stopPropagation="true">
+                                    <button type="button" class="ls-icon-btn ls-icon-btn-sm" disabled="@(idx == 0)" title="上移" @onclick="() => MoveSectionAsync(idx, -1)">↑</button>
+                                    <button type="button" class="ls-icon-btn ls-icon-btn-sm" disabled="@(idx == Spec.Sections.Count - 1)" title="下移" @onclick="() => MoveSectionAsync(idx, 1)">↓</button>
+                                    <button type="button" class="ls-icon-btn ls-icon-btn-sm ls-btn-danger-icon" title="删除分组" @onclick="() => RemoveSectionAsync(idx)">×</button>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+
+            <!-- 右侧：当前选中分组详情 -->
+            <div class="ls-cf-sec-detail-pane">
+                @if (SelectedSection is null)
+                {
+                    <div class="ls-bt-empty">在左侧选择一个参数分组进行编辑。</div>
+                }
+                else
+                {
+                    var sec = SelectedSection;
+                    <div class="ls-bt-prop-grid">
+                        <label class="ls-proto-field">
+                            <span>分组标题</span>
+                            <input class="ls-input ls-sm-input"
+                                   type="text"
+                                   value="@sec.Title"
+                                   @oninput="e => MutateAsync(() => sec.Title = e.Value?.ToString() ?? string.Empty)" />
+                        </label>
+                        <div class="ls-proto-field">
+                            <span>卡片布局模式</span>
+                            <LinkSelect TValue="ConfigSectionLayout"
+                                        Options="LayoutOptions"
+                                        Value="sec.Layout"
+                                        ValueChanged="v => MutateAsync(() => { sec.Layout = v; if (v == ConfigSectionLayout.BitMatrix && sec.Columns < 3) sec.Columns = 3; })"
+                                        AriaLabel="卡片布局模式" />
+                        </div>
+                        <label class="ls-proto-field">
+                            <span>列数（1~4）</span>
+                            <input class="ls-input ls-sm-input ls-mono"
+                                   type="number"
+                                   min="1"
+                                   max="4"
+                                   value="@sec.Columns"
+                                   @oninput="e => MutateIntAsync(v => sec.Columns = Math.Clamp(v, 1, 4), e)" />
+                        </label>
+                        <label class="ls-proto-field">
+                            <span>响应规则名过滤（可选）</span>
+                            <input class="ls-input ls-sm-input"
+                                   type="text"
+                                   placeholder="留空 = 任意包含匹配字段的帧"
+                                   value="@sec.ResponseRuleName"
+                                   @oninput="e => MutateAsync(() => sec.ResponseRuleName = e.Value?.ToString())" />
+                        </label>
+
+                        @if (sec.Layout is ConfigSectionLayout.RepeatCards or ConfigSectionLayout.RepeatTable)
+                        {
+                            <label class="ls-proto-field">
+                                <span>重复字段前缀（如 ac / ref）</span>
+                                <input class="ls-input ls-sm-input ls-mono"
+                                       type="text"
+                                       value="@sec.RepeatKeyPrefix"
+                                       @oninput="e => MutateAsync(() => sec.RepeatKeyPrefix = e.Value?.ToString())" />
+                            </label>
+                            <label class="ls-proto-field">
+                                <span>重复项数量（如 4 / 20）</span>
+                                <input class="ls-input ls-sm-input ls-mono"
+                                       type="number"
+                                       min="1"
+                                       max="64"
+                                       value="@sec.RepeatCount"
+                                       @oninput="e => MutateIntAsync(v => sec.RepeatCount = Math.Clamp(v, 1, 64), e)" />
+                            </label>
+                            <label class="ls-proto-field">
+                                <span>子项标题前缀（如 AC-）</span>
+                                <input class="ls-input ls-sm-input"
+                                       type="text"
+                                       value="@sec.RepeatItemTitlePrefix"
+                                       @oninput="e => MutateAsync(() => sec.RepeatItemTitlePrefix = e.Value?.ToString())" />
+                            </label>
+                        }
+                    </div>
+
+                    <!-- READ / WRITE 动作绑定 -->
+                    <div class="ls-cf-action-box">
+                        <div class="ls-cf-action-row">
+                            <label class="ls-bt-check-field">
+                                <input type="checkbox"
+                                       checked="@(sec.ReadAction is not null)"
+                                       @onchange="e => ToggleActionAsync(sec, isWrite: false, e.Value is bool b && b)" />
+                                <strong>启用 READ 按钮</strong>
+                            </label>
+                            @if (sec.ReadAction is { } readAct)
+                            {
+                                var step = EnsureFirstStep(readAct);
+                                <LinkSelect TValue="string"
+                                            Options="BuildActionRuleOptions()"
+                                            Value="@(step.ProtocolRuleId ?? string.Empty)"
+                                            ValueChanged="v => MutateAsync(() => step.ProtocolRuleId = string.IsNullOrEmpty(v) ? null : v)"
+                                            CssClass="ls-cf-action-select"
+                                            AriaLabel="READ 协议规则" />
+                                @if (string.IsNullOrEmpty(step.ProtocolRuleId))
+                                {
+                                    <input class="ls-input ls-sm-input ls-mono"
+                                           type="text"
+                                           placeholder="HEX（如 AA 55 01）或文本"
+                                           value="@step.Payload"
+                                           @oninput="e => MutateAsync(() => step.Payload = e.Value?.ToString() ?? string.Empty)" />
+                                    <label class="ls-bt-check-field">
+                                        <input type="checkbox"
+                                               checked="@step.IsHex"
+                                               @onchange="e => MutateAsync(() => step.IsHex = e.Value is bool b && b)" />
+                                        <span>HEX</span>
+                                    </label>
+                                }
+                                else
+                                {
+                                    <input class="ls-input ls-sm-input ls-mono"
+                                           type="text"
+                                           placeholder="固定查询字段，如 cmd=0x01;key=0x30"
+                                           value="@FormatKvMap(step.FixedFieldValues)"
+                                           @onchange="e => MutateAsync(() => step.FixedFieldValues = ParseKvMap(e.Value?.ToString()))" />
+                                }
+                            }
+                        </div>
+
+                        <div class="ls-cf-action-row">
+                            <label class="ls-bt-check-field">
+                                <input type="checkbox"
+                                       checked="@(sec.WriteAction is not null)"
+                                       @onchange="e => ToggleActionAsync(sec, isWrite: true, e.Value is bool b && b)" />
+                                <strong>启用 WRITE 按钮</strong>
+                            </label>
+                            @if (sec.WriteAction is { } writeAct)
+                            {
+                                var step = EnsureFirstStep(writeAct);
+                                <LinkSelect TValue="string"
+                                            Options="BuildActionRuleOptions()"
+                                            Value="@(step.ProtocolRuleId ?? string.Empty)"
+                                            ValueChanged="v => MutateAsync(() => step.ProtocolRuleId = string.IsNullOrEmpty(v) ? null : v)"
+                                            CssClass="ls-cf-action-select"
+                                            AriaLabel="WRITE 协议规则" />
+                                @if (string.IsNullOrEmpty(step.ProtocolRuleId))
+                                {
+                                    <input class="ls-input ls-sm-input ls-mono"
+                                           type="text"
+                                           placeholder="HEX 或文本模板"
+                                           value="@step.Payload"
+                                           @oninput="e => MutateAsync(() => step.Payload = e.Value?.ToString() ?? string.Empty)" />
+                                }
+                                else
+                                {
+                                    <input class="ls-input ls-sm-input ls-mono"
+                                           type="text"
+                                           placeholder="附加固定字段，如 cmd=0x02"
+                                           value="@FormatKvMap(step.FixedFieldValues)"
+                                           @onchange="e => MutateAsync(() => step.FixedFieldValues = ParseKvMap(e.Value?.ToString()))" />
+                                }
+                                <label class="ls-bt-check-field" title="写入完成后自动延迟触发一次 READ 回读校验">
+                                    <input type="checkbox"
+                                           checked="@writeAct.ReadBackAfterWrite"
+                                           @onchange="e => MutateAsync(() => writeAct.ReadBackAfterWrite = e.Value is bool b && b)" />
+                                    <span>写后回读</span>
+                                </label>
+                            }
+                        </div>
+                    </div>
+
+                    <!-- 字段列表 -->
+                    <div class="ls-bt-sublist">
+                        <div class="ls-bt-sublist-head">
+                            <span>字段控件（@sec.Fields.Count 个）</span>
+                            <button type="button" class="ls-link-btn" @onclick="() => AddFieldAsync(sec)">+ 添加字段</button>
+                        </div>
+
+                        <div class="ls-cf-field-editor-list">
+                            @for (var fIdx = 0; fIdx < sec.Fields.Count; fIdx++)
+                            {
+                                var field = sec.Fields[fIdx];
+                                var fIdxCopy = fIdx;
+                                var openUpward = sec.Fields.Count >= 3 && fIdxCopy >= sec.Fields.Count - 2;
+                                <div @key="field.Id" class="ls-cf-field-editor-card">
+                                    <div class="ls-cf-field-row">
+                                        <input class="ls-input ls-sm-input"
+                                               type="text"
+                                               placeholder="显示名称"
+                                               value="@field.Label"
+                                               @oninput="e => MutateAsync(() => field.Label = e.Value?.ToString() ?? string.Empty)" />
+                                        <input class="ls-input ls-sm-input ls-mono"
+                                               type="text"
+                                               placeholder="协议字段 Key"
+                                               value="@field.FieldKey"
+                                               @oninput="e => MutateAsync(() => field.FieldKey = e.Value?.ToString() ?? string.Empty)" />
+                                        <LinkSelect TValue="ConfigFieldKind"
+                                                    Options="FieldKindOptions"
+                                                    Value="field.Kind"
+                                                    ValueChanged="v => MutateAsync(() => field.Kind = v)"
+                                                    OpenUpward="openUpward"
+                                                    CssClass="ls-cf-kind-select"
+                                                    AriaLabel="控件类型" />
+                                        <button type="button"
+                                                class="ls-icon-btn ls-icon-btn-sm ls-btn-danger-icon"
+                                                title="删除字段"
+                                                @onclick="() => RemoveFieldAsync(sec, fIdxCopy)">×</button>
+                                    </div>
+
+                                    <div class="ls-cf-field-row ls-cf-field-row-sub">
+                                        @if (field.Kind == ConfigFieldKind.ReadOnlyText)
+                                        {
+                                            <LinkSelect TValue="ConfigDisplayFormat"
+                                                        Options="DisplayFormatOptions"
+                                                        Value="field.DisplayFormat"
+                                                        ValueChanged="v => MutateAsync(() => field.DisplayFormat = v)"
+                                                        OpenUpward="openUpward"
+                                                        CssClass="ls-cf-kind-select"
+                                                        AriaLabel="只读格式化" />
+                                        }
+                                        else if (field.Kind == ConfigFieldKind.Slider)
+                                        {
+                                            <input class="ls-input ls-xs-input ls-mono" type="number" step="any" title="最小值" placeholder="Min" value="@field.Min"
+                                                   @oninput="e => MutateDoubleAsync(v => field.Min = v, e)" />
+                                            <span class="ls-bt-sub-sep">~</span>
+                                            <input class="ls-input ls-xs-input ls-mono" type="number" step="any" title="最大值" placeholder="Max" value="@field.Max"
+                                                   @oninput="e => MutateDoubleAsync(v => field.Max = v, e)" />
+                                            <span class="ls-bt-sub-sep">步长</span>
+                                            <input class="ls-input ls-xs-input ls-mono" type="number" step="any" title="步长" placeholder="Step" value="@field.Step"
+                                                   @oninput="e => MutateDoubleAsync(v => field.Step = v <= 0 ? 1 : v, e)" />
+                                            <label class="ls-bt-check-field">
+                                                <input type="checkbox"
+                                                       checked="@field.ShowDurationHint"
+                                                       @onchange="e => MutateAsync(() => field.ShowDurationHint = e.Value is bool b && b)" />
+                                                <span>时长换算</span>
+                                            </label>
+                                        }
+                                        else if (field.Kind == ConfigFieldKind.Checkbox)
+                                        {
+                                            <span class="ls-bt-sub-sep">位偏移(可选)</span>
+                                            <input class="ls-input ls-xs-input ls-mono"
+                                                   type="number"
+                                                   min="0"
+                                                   max="31"
+                                                   placeholder="留空"
+                                                   value="@(field.BitOffset?.ToString(CultureInfo.InvariantCulture) ?? string.Empty)"
+                                                   @oninput="e => MutateNullableBitAsync(field, e)" />
+                                        }
+                                        else if (field.Kind is ConfigFieldKind.Select or ConfigFieldKind.BitGroupInline)
+                                        {
+                                            <input class="ls-input ls-sm-input ls-mono"
+                                                   type="text"
+                                                   placeholder="选项：0=关闭, 1=开启（Select 留空自动继承 .lp 枚举）"
+                                                   value="@FormatOptions(field.Options)"
+                                                   @onchange="e => MutateAsync(() => field.Options = ParseOptions(e.Value?.ToString()))" />
+                                        }
+                                        else
+                                        {
+                                            <input class="ls-input ls-sm-input"
+                                                   type="text"
+                                                   placeholder="单位（可选）"
+                                                   value="@field.Unit"
+                                                   @oninput="e => MutateAsync(() => field.Unit = e.Value?.ToString())" />
+                                            <input class="ls-input ls-sm-input ls-mono"
+                                                   type="text"
+                                                   placeholder="默认值（可选）"
+                                                   value="@field.DefaultValue"
+                                                   @oninput="e => MutateAsync(() => field.DefaultValue = e.Value?.ToString())" />
+                                        }
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true
+    };
+
+    private static readonly LinkSelect<ConfigSectionLayout>.SelectOption[] LayoutOptions =
+    [
+        new(ConfigSectionLayout.Form, "常规表单 (Form)"),
+        new(ConfigSectionLayout.BitMatrix, "多列开关矩阵 (BitMatrix)"),
+        new(ConfigSectionLayout.RepeatCards, "重复卡片组 (RepeatCards)"),
+        new(ConfigSectionLayout.RepeatTable, "重复表格 (RepeatTable)")
+    ];
+
+    private static readonly LinkSelect<ConfigFieldKind>.SelectOption[] FieldKindOptions =
+    [
+        new(ConfigFieldKind.ReadOnlyText, "只读文本"),
+        new(ConfigFieldKind.Text, "单行文本"),
+        new(ConfigFieldKind.Number, "数值输入"),
+        new(ConfigFieldKind.Slider, "滑块联动"),
+        new(ConfigFieldKind.Select, "下拉选择"),
+        new(ConfigFieldKind.Checkbox, "勾选开关"),
+        new(ConfigFieldKind.BitGroupInline, "行内多选位"),
+        new(ConfigFieldKind.TimeHHmm, "时间 HH:mm")
+    ];
+
+    private static readonly LinkSelect<ConfigDisplayFormat>.SelectOption[] DisplayFormatOptions =
+    [
+        new(ConfigDisplayFormat.Raw, "原始值"),
+        new(ConfigDisplayFormat.UtcTimestamp, "UTC 时间戳"),
+        new(ConfigDisplayFormat.LocalTimestamp, "本地时间戳"),
+        new(ConfigDisplayFormat.DurationSeconds, "时长 (0 day(s) HH:mm:ss)")
+    ];
+
+    [Parameter, EditorRequired]
+    public ConfigFormSpec Spec { get; set; } = new();
+
+    [Parameter]
+    public IReadOnlyList<CustomProtocolRule> ProtocolRules { get; set; } = [];
+
+    [Parameter]
+    public EventCallback OnSpecChanged { get; set; }
+
+    private string? _selectedSectionId;
+    private string _importRuleId = string.Empty;
+    private bool _jsonMode;
+    private string _jsonText = string.Empty;
+    private string? _jsonError;
+
+    private ConfigFormSection? SelectedSection =>
+        Spec.Sections.FirstOrDefault(s => string.Equals(s.Id, _selectedSectionId, StringComparison.Ordinal))
+        ?? Spec.Sections.FirstOrDefault();
+
+    protected override void OnParametersSet()
+    {
+        if (string.IsNullOrEmpty(_selectedSectionId) && Spec.Sections.Count > 0)
+        {
+            _selectedSectionId = Spec.Sections[0].Id;
+        }
+
+        if (string.IsNullOrEmpty(_importRuleId) && ProtocolRules.Count > 0)
+        {
+            _importRuleId = ProtocolRules[0].Id;
+        }
+    }
+
+    private void SwitchToVisual()
+    {
+        _jsonMode = false;
+        _jsonError = null;
+    }
+
+    private void SwitchToJson()
+    {
+        _jsonText = JsonSerializer.Serialize(Spec, JsonOptions);
+        _jsonError = null;
+        _jsonMode = true;
+    }
+
+    private async Task ApplyJsonAsync()
+    {
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<ConfigFormSpec>(_jsonText, JsonOptions);
+            if (parsed is null)
+            {
+                _jsonError = "JSON 内容为空或格式无效。";
+                return;
+            }
+
+            Spec.ShowGlobalToolbar = parsed.ShowGlobalToolbar;
+            Spec.Sections = parsed.Sections ?? [];
+            _selectedSectionId = Spec.Sections.FirstOrDefault()?.Id;
+            _jsonError = null;
+            _jsonMode = false;
+            await OnSpecChanged.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            _jsonError = $"JSON 解析失败：{ex.Message}";
+        }
+    }
+
+    private async Task ImportFromProtocolRuleAsync()
+    {
+        var rule = ProtocolRules.FirstOrDefault(r => string.Equals(r.Id, _importRuleId, StringComparison.Ordinal));
+        if (rule is null)
+        {
+            return;
+        }
+
+        var generated = ConfigFormMapper.GenerateSectionsFromProtocolRule(rule);
+        Spec.Sections.AddRange(generated);
+        if (generated.Count > 0)
+        {
+            _selectedSectionId = generated[0].Id;
+        }
+
+        await OnSpecChanged.InvokeAsync();
+    }
+
+    private Task AddSectionAsync()
+    {
+        var sec = new ConfigFormSection
+        {
+            Title = $"参数分组 {Spec.Sections.Count + 1}",
+            Layout = ConfigSectionLayout.Form,
+            Columns = 2,
+            ReadAction = new ConfigActionSpec { Label = "READ", Steps = [new ConfigActionStep()] }
+        };
+        Spec.Sections.Add(sec);
+        _selectedSectionId = sec.Id;
+        return OnSpecChanged.InvokeAsync();
+    }
+
+    private Task MoveSectionAsync(int index, int delta)
+    {
+        var target = index + delta;
+        if (target < 0 || target >= Spec.Sections.Count)
+        {
+            return Task.CompletedTask;
+        }
+
+        (Spec.Sections[index], Spec.Sections[target]) = (Spec.Sections[target], Spec.Sections[index]);
+        return OnSpecChanged.InvokeAsync();
+    }
+
+    private Task RemoveSectionAsync(int index)
+    {
+        if (index >= 0 && index < Spec.Sections.Count)
+        {
+            Spec.Sections.RemoveAt(index);
+            _selectedSectionId = Spec.Sections.FirstOrDefault()?.Id;
+        }
+
+        return OnSpecChanged.InvokeAsync();
+    }
+
+    private Task ToggleActionAsync(ConfigFormSection sec, bool isWrite, bool enabled)
+    {
+        if (isWrite)
+        {
+            sec.WriteAction = enabled
+                ? new ConfigActionSpec { Label = "WRITE", Steps = [new ConfigActionStep()] }
+                : null;
+        }
+        else
+        {
+            sec.ReadAction = enabled
+                ? new ConfigActionSpec { Label = "READ", Steps = [new ConfigActionStep()] }
+                : null;
+        }
+
+        return OnSpecChanged.InvokeAsync();
+    }
+
+    private static ConfigActionStep EnsureFirstStep(ConfigActionSpec action)
+    {
+        if (action.Steps.Count == 0)
+        {
+            action.Steps.Add(new ConfigActionStep());
+        }
+
+        return action.Steps[0];
+    }
+
+    private Task AddFieldAsync(ConfigFormSection sec)
+    {
+        sec.Fields.Add(new ConfigFormField
+        {
+            Label = $"参数 {sec.Fields.Count + 1}",
+            FieldKey = $"param_{sec.Fields.Count + 1}",
+            Kind = sec.Layout == ConfigSectionLayout.BitMatrix ? ConfigFieldKind.Checkbox : ConfigFieldKind.Text
+        });
+        return OnSpecChanged.InvokeAsync();
+    }
+
+    private Task RemoveFieldAsync(ConfigFormSection sec, int index)
+    {
+        if (index >= 0 && index < sec.Fields.Count)
+        {
+            sec.Fields.RemoveAt(index);
+        }
+
+        return OnSpecChanged.InvokeAsync();
+    }
+
+    private Task MutateAsync(Action action)
+    {
+        action();
+        return OnSpecChanged.InvokeAsync();
+    }
+
+    private Task MutateIntAsync(Action<int> setter, ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var v))
+        {
+            setter(v);
+        }
+
+        return OnSpecChanged.InvokeAsync();
+    }
+
+    private Task MutateDoubleAsync(Action<double> setter, ChangeEventArgs e)
+    {
+        if (double.TryParse(e.Value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v))
+        {
+            setter(v);
+        }
+
+        return OnSpecChanged.InvokeAsync();
+    }
+
+    private Task MutateNullableBitAsync(ConfigFormField field, ChangeEventArgs e)
+    {
+        var text = e.Value?.ToString()?.Trim();
+        if (string.IsNullOrEmpty(text))
+        {
+            field.BitOffset = null;
+        }
+        else if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v))
+        {
+            field.BitOffset = Math.Clamp(v, 0, 31);
+        }
+
+        return OnSpecChanged.InvokeAsync();
+    }
+
+    private List<LinkSelect<string>.SelectOption> BuildImportRuleOptions() =>
+        ProtocolRules
+            .Select(r => new LinkSelect<string>.SelectOption(r.Id, string.IsNullOrWhiteSpace(r.Name) ? r.Id : r.Name))
+            .ToList();
+
+    private List<LinkSelect<string>.SelectOption> BuildActionRuleOptions()
+    {
+        var list = new List<LinkSelect<string>.SelectOption> { new(string.Empty, "裸发 HEX / 文本") };
+        foreach (var r in ProtocolRules)
+        {
+            list.Add(new(r.Id, $"协议：{r.Name}"));
+        }
+
+        return list;
+    }
+
+    private static string FormatLayoutBrief(ConfigFormSection sec) => sec.Layout switch
+    {
+        ConfigSectionLayout.BitMatrix => $"矩阵 · {sec.Fields.Count} 项",
+        ConfigSectionLayout.RepeatCards => $"卡片×{sec.RepeatCount}",
+        ConfigSectionLayout.RepeatTable => $"表格×{sec.RepeatCount}",
+        _ => $"表单 · {sec.Fields.Count} 项"
+    };
+
+    private static string FormatKvMap(Dictionary<string, string> map) =>
+        map.Count == 0 ? string.Empty : string.Join("; ", map.Select(kv => $"{kv.Key}={kv.Value}"));
+
+    private static Dictionary<string, string> ParseKvMap(string? text)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return result;
+        }
+
+        foreach (var part in text.Split([';', ',', '；', '，'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var eq = part.IndexOf('=');
+            if (eq > 0 && eq < part.Length - 1)
+            {
+                result[part[..eq].Trim()] = part[(eq + 1)..].Trim();
+            }
+        }
+
+        return result;
+    }
+
+    private static string FormatOptions(List<ConfigOptionItem> options) =>
+        options.Count == 0 ? string.Empty : string.Join(", ", options.Select(o => $"{o.Value}={o.Label}"));
+
+    private static List<ConfigOptionItem> ParseOptions(string? text)
+    {
+        var list = new List<ConfigOptionItem>();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return list;
+        }
+
+        foreach (var part in text.Split([',', ';', '，', '；'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var eq = part.IndexOf('=');
+            if (eq > 0 && eq < part.Length - 1)
+            {
+                list.Add(new ConfigOptionItem { Value = part[..eq].Trim(), Label = part[(eq + 1)..].Trim() });
+            }
+            else
+            {
+                list.Add(new ConfigOptionItem { Value = part, Label = part });
+            }
+        }
+
+        return list;
+    }
+}
