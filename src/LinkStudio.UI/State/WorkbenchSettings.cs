@@ -70,11 +70,14 @@ namespace LinkStudio.UI.State
         public int FontSizePx { get; set; } = 16;
         public TerminalDisplayMode DisplayMode { get; set; } = TerminalDisplayMode.Utf8;
         public bool ShowTimestamp { get; set; } = true;
-        public bool ShowDirection { get; set; } = true;
+        public bool ShowDateInTimestamp { get; set; }
+        public bool ShowDirection { get; set; } = false;
         public bool ShowPayload { get; set; } = true;
         public bool SplitByNewLine { get; set; } = true;
         public bool AutoScroll { get; set; } = true;
         public int MaxDisplayLines { get; set; } = 500;
+
+        public string GetTimestampFormat() => ShowDateInTimestamp ? "yyyy-MM-dd HH:mm:ss.fff" : "HH:mm:ss.fff";
 
         // 串口发送与快捷键行为
         public bool EnterToSend { get; set; } = true;
@@ -158,7 +161,8 @@ namespace LinkStudio.UI.State
                 ShowPayload: Serial.ShowPayload,
                 FormatPayloadAsHex: Serial.DisplayMode == TerminalDisplayMode.Hex,
                 ExtraColumns: extraColumns,
-                SplitByNewLine: Serial.SplitByNewLine);
+                SplitByNewLine: Serial.SplitByNewLine,
+                ShowDateInTimestamp: Serial.ShowDateInTimestamp);
         }
 
         public void ApplyFrom(AppsSettings source)
@@ -202,6 +206,7 @@ namespace LinkStudio.UI.State
             }
 
             Serial.ShowTimestamp = source.Receive.ShowTimestamp;
+            Serial.ShowDateInTimestamp = source.Receive.ShowDateInTimestamp;
             Serial.ShowDirection = source.Receive.ShowDirection;
             Serial.ShowPayload = source.Receive.ShowPayload;
             Serial.SplitByNewLine = source.Receive.SplitByNewLine;
@@ -267,6 +272,7 @@ namespace LinkStudio.UI.State
                     FontSize = Serial.FontSizePx,
                     DisplayMode = Serial.DisplayMode.ToString(),
                     ShowTimestamp = Serial.ShowTimestamp,
+                    ShowDateInTimestamp = Serial.ShowDateInTimestamp,
                     ShowDirection = Serial.ShowDirection,
                     ShowPayload = Serial.ShowPayload,
                     SplitByNewLine = Serial.SplitByNewLine,

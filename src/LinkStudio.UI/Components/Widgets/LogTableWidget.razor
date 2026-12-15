@@ -211,7 +211,7 @@
                 <table class="ls-field-table ls-custom-log-table ls-mono">
                     <thead>
                         <tr>
-                            <th style="width: 96px;">时间</th>
+                            <th style="width: @(Settings.Serial.ShowDateInTimestamp ? "168px" : "96px");">时间</th>
                             @for (var cIdx = 0; cIdx < Config.LogColumns.Count; cIdx++)
                             {
                                 var col = Config.LogColumns[cIdx];
@@ -245,7 +245,7 @@
                                 class="ls-copyable-row @(isTxRow ? "ls-log-row-tx" : (rowColor is not null ? $"ls-log-row-{rowColor}" : string.Empty)) @searchRowCss"
                                 @onclick="() => CopyRowAsync(row)">
                                 <td class="ls-field-time">
-                                    <span>@DateTimeOffset.FromUnixTimeMilliseconds(row.TimestampMs).ToLocalTime().ToString("HH:mm:ss.fff")</span>
+                                    <span>@DateTimeOffset.FromUnixTimeMilliseconds(row.TimestampMs).ToLocalTime().ToString(Settings.Serial.GetTimestampFormat())</span>
                                     @if (isCopiedRow)
                                     {
                                         <span class="ls-field-copied-tag" aria-label="已复制">✓</span>
@@ -2517,7 +2517,7 @@
 
         var parts = new List<string>(Config.LogColumns.Count + 1)
         {
-            DateTimeOffset.FromUnixTimeMilliseconds(row.TimestampMs).ToLocalTime().ToString("HH:mm:ss.fff")
+            DateTimeOffset.FromUnixTimeMilliseconds(row.TimestampMs).ToLocalTime().ToString(Settings.Serial.GetTimestampFormat())
         };
 
         for (var i = 0; i < Config.LogColumns.Count; i++)
