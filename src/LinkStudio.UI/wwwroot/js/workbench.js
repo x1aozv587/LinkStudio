@@ -1098,3 +1098,61 @@ function installGlobalTooltips() {
 }
 
 installGlobalTooltips();
+
+/**
+ * 接管 Ctrl+F / Cmd+F，阻止 WebView2 原生固定在右上角的简陋搜索框弹出：
+ * - 若焦点/当前页面在自定义日志表内，直接聚焦日志表增强搜索框；
+ * - 若当前在终端页，回调 TerminalView 打开可自由拖动的浮动搜索框。
+ */
+export function attachCtrlFInterceptor(dotNetRef, terminalRoot) {
+    if (!dotNetRef) {
+        return null;
+    }
+
+    const onKeyDown = (e) => {
+        if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== "f") {
+            return;
+        }
+
+        // 先检查是否处于某个自定义日志表内（或终端页当前隐藏而日志表可见）。
+        const activeLogWidget = document.activeElement instanceof Element
+            ? document.activeElement.closest(".ls-log-table-widget")
+            : null;
+        if (activeLogWidget) {
+            const logInput = activeLogWidget.querySelector(".ls-log-search-input");
+            if (logInput instanceof HTMLInputElement) {
+                e.preventDefault();
+                e.stopPropagation();
+                logInput.focus();
+                logInput.select();
+                return;
+            }
+        }
+
+        const isTerminalVisible = terminalRoot instanceof Element &&
+            !terminalRoot.closest(".ls-pane-hidden");
+
+        if (isTerminalVisible) {
+            e.preventDefault();
+            e.stopPropagation();
+            dotNetRef.invokeMethodAsync("OnCtrlFRequested");
+            return;
+        }
+
+        // 若不在终端页但页面上存在可见日志表，聚焦第一个可见日志表搜索框。
+        const visibleLogInput = document.querySelector(".ls-pane:not(.ls-pane-hidden) .ls-log-search-input");
+        if (visibleLogInput instanceof HTMLInputElement) {
+            e.preventDefault();
+            e.stopPropagation();
+            visibleLogInput.focus();
+            visibleLogInput.select();
+        }
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+    return {
+        dispose() {
+            window.removeEventListener("keydown", onKeyDown, true);
+        }
+    };
+}
