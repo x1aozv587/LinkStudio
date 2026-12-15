@@ -8,12 +8,25 @@
     {
         <main class="ls-stage ls-detached-stage">
             <div class="ls-pane">
-                <CustomWorkspaceView @key="RenderKey"
-                                     Workspace="Workspace"
-                                     IsDetachedWindow="true"
-                                     SingleWidgetId="@WidgetId"
-                                     OnWorkspaceMutated="HandleWorkspaceMutated"
-                                     OnDeleteWorkspace="HandleDeleteWorkspaceAsync" />
+                @if (IsProtocolMode)
+                {
+                    var activeHub = ResolveWorkspaceHub(Workspace);
+                    <ProtocolRuleDrawer @key="RenderKey"
+                                        IsOpen="true"
+                                        IsStandaloneWindow="true"
+                                        ActiveHub="activeHub"
+                                        Rules="Workspace.ProtocolRules"
+                                        OnRulesChanged="HandleProtocolRulesMutated" />
+                }
+                else
+                {
+                    <CustomWorkspaceView @key="RenderKey"
+                                         Workspace="Workspace"
+                                         IsDetachedWindow="true"
+                                         SingleWidgetId="@WidgetId"
+                                         OnWorkspaceMutated="HandleWorkspaceMutated"
+                                         OnDeleteWorkspace="HandleDeleteWorkspaceAsync" />
+                }
             </div>
         </main>
     }
@@ -36,17 +49,49 @@
     [Inject]
     private IDetachedWindowService DetachedWindows { get; set; } = default!;
 
+    [Inject]
+    private TerminalSessionHub SessionHub { get; set; } = default!;
+
+    [Inject]
+    private WorkspaceChannelManager ChannelManager { get; set; } = default!;
+
     [Parameter]
     public string WorkspaceId { get; set; } = string.Empty;
 
     [Parameter]
     public string? WidgetId { get; set; }
 
+    [Parameter]
+    public bool IsProtocolMode { get; set; }
+
     private bool _disposed;
 
     private WorkspaceDocument? Workspace => WorkspaceState.FindById(WorkspaceId);
 
-    private string RenderKey => string.IsNullOrEmpty(WidgetId) ? WorkspaceId : $"{WorkspaceId}:{WidgetId}";
+    private string RenderKey => IsProtocolMode
+        ? $"proto:{WorkspaceId}"
+        : (string.IsNullOrEmpty(WidgetId) ? WorkspaceId : $"{WorkspaceId}:{WidgetId}");
+
+    private TerminalSessionHub ResolveWorkspaceHub(WorkspaceDocument ws) =>
+        ws.Source.Mode != WorkspaceSourceMode.FollowTerminal
+            ? ChannelManager.GetOrCreateSession(ws.Id).Hub
+            : SessionHub;
+
+    private void HandleProtocolRulesMutated()
+    {
+        var ws = Workspace;
+        if (ws is null)
+        {
+            return;
+        }
+
+        if (ChannelManager.TryGetSession(ws.Id, out var session) && session is not null)
+        {
+            session.UpdateRules(ws.ProtocolRules);
+        }
+
+        WorkspaceState.ScheduleSave(ws);
+    }
 
     protected override void OnInitialized()
     {

@@ -1156,3 +1156,206 @@ export function attachCtrlFInterceptor(dotNetRef, terminalRoot) {
         }
     };
 }
+
+/**
+ * 二进制协议 2.0 编辑器：基于 Pointer Events 的无禁止光标拖拽排序与跨层级嵌套。
+ * 彻底替代 HTML5 原生 draggable，消除 Windows/WebView2 下闪现系统 🚫 光标与模糊拖影的问题。
+ */
+export function attachBinaryTreeDrag(root, dotNetRef) {
+    if (!(root instanceof Element) || !dotNetRef) {
+        return null;
+    }
+
+    let pending = null;
+    let dragging = false;
+    let ghost = null;
+    let currentTargetEl = null;
+
+    const clearTargetHighlight = () => {
+        if (currentTargetEl) {
+            currentTargetEl.classList.remove("is-drag-over");
+            currentTargetEl = null;
+        }
+    };
+
+    const cleanup = () => {
+        window.removeEventListener("pointermove", onPointerMove, true);
+        window.removeEventListener("pointerup", onPointerUp, true);
+        window.removeEventListener("pointercancel", onPointerCancel, true);
+        window.removeEventListener("keydown", onKeyDown, true);
+
+        if (pending && pending.sourceEl) {
+            pending.sourceEl.classList.remove("is-dragging");
+        }
+
+        clearTargetHighlight();
+        document.body.classList.remove("ls-bt-is-dragging-body");
+
+        if (ghost && ghost.parentNode) {
+            ghost.parentNode.removeChild(ghost);
+        }
+
+        ghost = null;
+        pending = null;
+        dragging = false;
+    };
+
+    const suppressNextClick = () => {
+        const handler = (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+        };
+        window.addEventListener("click", handler, { capture: true, once: true });
+        window.setTimeout(() => window.removeEventListener("click", handler, true), 120);
+    };
+
+    const createGhost = (label, meta) => {
+        const el = document.createElement("div");
+        el.className = "ls-bt-drag-ghost";
+        const titleEl = document.createElement("span");
+        titleEl.className = "ls-bt-drag-ghost-title";
+        titleEl.textContent = label || "节点";
+        el.appendChild(titleEl);
+        if (meta) {
+            const metaEl = document.createElement("span");
+            metaEl.className = "ls-bt-drag-ghost-meta ls-mono";
+            metaEl.textContent = meta;
+            el.appendChild(metaEl);
+        }
+        document.body.appendChild(el);
+        return el;
+    };
+
+    const moveGhost = (clientX, clientY) => {
+        if (!ghost) {
+            return;
+        }
+        ghost.style.transform = `translate3d(${Math.round(clientX + 12)}px, ${Math.round(clientY + 12)}px, 0)`;
+    };
+
+    const updateHitTarget = (clientX, clientY) => {
+        const hit = document.elementFromPoint(clientX, clientY);
+        const candidate = hit instanceof Element ? hit.closest("[data-bt-node-id]") : null;
+        const validTarget = candidate &&
+            root.contains(candidate) &&
+            pending &&
+            candidate.dataset.btNodeId !== pending.sourceId
+            ? candidate
+            : null;
+
+        if (validTarget !== currentTargetEl) {
+            clearTargetHighlight();
+            if (validTarget) {
+                validTarget.classList.add("is-drag-over");
+                currentTargetEl = validTarget;
+            }
+        }
+    };
+
+    const onPointerMove = (e) => {
+        if (!pending) {
+            return;
+        }
+
+        if (!dragging) {
+            const dist = Math.hypot(e.clientX - pending.startX, e.clientY - pending.startY);
+            if (dist < 5) {
+                return;
+            }
+
+            dragging = true;
+            document.body.classList.add("ls-bt-is-dragging-body");
+            pending.sourceEl.classList.add("is-dragging");
+            ghost = createGhost(pending.label, pending.meta);
+        }
+
+        e.preventDefault();
+        moveGhost(e.clientX, e.clientY);
+        updateHitTarget(e.clientX, e.clientY);
+    };
+
+    const onPointerUp = (e) => {
+        if (!pending) {
+            return;
+        }
+
+        const wasDragging = dragging;
+        const sourceId = pending.sourceId;
+        const targetId = currentTargetEl ? currentTargetEl.dataset.btNodeId : null;
+        const allowNest = currentTargetEl ? currentTargetEl.dataset.btAllowNest === "true" : false;
+
+        cleanup();
+
+        if (wasDragging) {
+            e.preventDefault();
+            suppressNextClick();
+            if (sourceId && targetId && sourceId !== targetId) {
+                dotNetRef.invokeMethodAsync("OnPointerDropAsync", sourceId, targetId, allowNest);
+            }
+        }
+    };
+
+    const onPointerCancel = () => {
+        cleanup();
+    };
+
+    const onKeyDown = (e) => {
+        if (e.key === "Escape" && pending) {
+            cleanup();
+        }
+    };
+
+    const onPointerDown = (e) => {
+        if (e.button !== 0) {
+            return;
+        }
+
+        const target = e.target instanceof Element ? e.target : null;
+        if (!target || target.closest("button, input, select, textarea, a")) {
+            return;
+        }
+
+        const item = target.closest("[data-bt-node-id]");
+        if (!item || !root.contains(item)) {
+            return;
+        }
+
+        const sourceId = item.dataset.btNodeId;
+        if (!sourceId) {
+            return;
+        }
+
+        pending = {
+            sourceId,
+            sourceEl: item,
+            label: item.dataset.btDragLabel || "",
+            meta: item.dataset.btDragMeta || "",
+            startX: e.clientX,
+            startY: e.clientY
+        };
+
+        window.addEventListener("pointermove", onPointerMove, true);
+        window.addEventListener("pointerup", onPointerUp, true);
+        window.addEventListener("pointercancel", onPointerCancel, true);
+        window.addEventListener("keydown", onKeyDown, true);
+    };
+
+    root.addEventListener("pointerdown", onPointerDown);
+    return {
+        dispose() {
+            cleanup();
+            root.removeEventListener("pointerdown", onPointerDown);
+        }
+    };
+}
+
+export function scrollBinaryTreeItemIntoView(root, selector) {
+    if (!(root instanceof Element) || !selector) {
+        return;
+    }
+
+    const target = root.querySelector(selector);
+    if (target instanceof Element) {
+        target.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+}

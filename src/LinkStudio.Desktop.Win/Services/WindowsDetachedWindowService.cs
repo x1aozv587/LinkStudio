@@ -40,6 +40,14 @@ namespace LinkStudio.Desktop.Win.Services
             }
         }
 
+        public bool IsProtocolWindowOpen(string workspaceId)
+        {
+            lock (_sync)
+            {
+                return _detachedKeys.Contains(BuildProtocolKey(workspaceId));
+            }
+        }
+
         public void OpenOrActivateWorkspace(string workspaceId, string title)
         {
             if (string.IsNullOrWhiteSpace(workspaceId))
@@ -52,7 +60,7 @@ namespace LinkStudio.Desktop.Win.Services
             CloseWidgetsOfWorkspace(workspaceId);
 
             var key = BuildWorkspaceKey(workspaceId);
-            OpenOrActivateInternal(key, workspaceId, widgetId: null, title);
+            OpenOrActivateInternal(key, workspaceId, widgetId: null, title, isProtocolMode: false);
         }
 
         public void OpenOrActivateWidget(string workspaceId, string widgetId, string title)
@@ -63,7 +71,18 @@ namespace LinkStudio.Desktop.Win.Services
             }
 
             var key = BuildWidgetKey(workspaceId, widgetId);
-            OpenOrActivateInternal(key, workspaceId, widgetId, title);
+            OpenOrActivateInternal(key, workspaceId, widgetId, title, isProtocolMode: false);
+        }
+
+        public void OpenOrActivateProtocol(string workspaceId, string title)
+        {
+            if (string.IsNullOrWhiteSpace(workspaceId))
+            {
+                return;
+            }
+
+            var key = BuildProtocolKey(workspaceId);
+            OpenOrActivateInternal(key, workspaceId, widgetId: null, title, isProtocolMode: true);
         }
 
         public void UpdateWindowTitle(string workspaceId, string? widgetId, string title)
@@ -105,12 +124,14 @@ namespace LinkStudio.Desktop.Win.Services
         public void CloseAllForWorkspace(string workspaceId)
         {
             var wsKey = BuildWorkspaceKey(workspaceId);
+            var protoKey = BuildProtocolKey(workspaceId);
             var widgetPrefix = $"widget:{workspaceId}:";
             List<string> keys;
             lock (_sync)
             {
                 keys = _detachedKeys
                     .Where(k => string.Equals(k, wsKey, StringComparison.Ordinal) ||
+                                string.Equals(k, protoKey, StringComparison.Ordinal) ||
                                 k.StartsWith(widgetPrefix, StringComparison.Ordinal))
                     .ToList();
             }
@@ -129,7 +150,7 @@ namespace LinkStudio.Desktop.Win.Services
             CloseByKeys(keys);
         }
 
-        private void OpenOrActivateInternal(string key, string workspaceId, string? widgetId, string title)
+        private void OpenOrActivateInternal(string key, string workspaceId, string? widgetId, string title, bool isProtocolMode)
         {
             var dispatcher = Application.Current?.Dispatcher;
             if (dispatcher is null)
@@ -176,7 +197,7 @@ namespace LinkStudio.Desktop.Win.Services
                     }
                 }
 
-                var window = new DetachedWindow(_serviceProvider, workspaceId, widgetId, title);
+                var window = new DetachedWindow(_serviceProvider, workspaceId, widgetId, title, isProtocolMode);
                 ApplyCascadePosition(window);
 
                 window.Closed += (_, _) =>
@@ -287,6 +308,8 @@ namespace LinkStudio.Desktop.Win.Services
         }
 
         private static string BuildWorkspaceKey(string workspaceId) => $"ws:{workspaceId}";
+
+        private static string BuildProtocolKey(string workspaceId) => $"proto:{workspaceId}";
 
         private static string BuildWidgetKey(string workspaceId, string widgetId) => $"widget:{workspaceId}:{widgetId}";
     }

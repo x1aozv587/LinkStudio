@@ -116,9 +116,9 @@
                 var enabledRuleCount = Workspace.ProtocolRules.Count(r => r.Enabled);
             }
             <button type="button"
-                    class="ls-pill-toggle @(_isProtoDrawerOpen || enabledRuleCount > 0 ? "is-active" : string.Empty)"
-                    title="配置本画板的文本/正则/二进制协议解析规则（所有已开启规则并行生效）"
-                    @onclick="() => _isProtoDrawerOpen = !_isProtoDrawerOpen">
+                    class="ls-pill-toggle @(_isProtoDrawerOpen || DetachedWindows.IsProtocolWindowOpen(Workspace.Id) || enabledRuleCount > 0 ? "is-active" : string.Empty)"
+                    title="打开当前画板的独立协议规则配置窗口（所有已开启规则并行生效）"
+                    @onclick="OpenProtocolRules">
                 协议规则@(Workspace.ProtocolRules.Count > 0 ? $" ({enabledRuleCount}/{Workspace.ProtocolRules.Count})" : string.Empty)
             </button>
 
@@ -470,7 +470,7 @@
                                 ActiveHub="_activeHub"
                                 IsEditing="_isEditing"
                                 OnConfigChanged="OnWorkspaceMutated"
-                                OnOpenProtocolRules="() => _isProtoDrawerOpen = true" />
+                                OnOpenProtocolRules="OpenProtocolRules" />
                 break;
 
             case WidgetKind.CommandDeck:
@@ -632,6 +632,18 @@
         }
 
         DetachedWindows.OpenOrActivateWidget(Workspace.Id, widget.Id, GetWidgetDisplayName(widget));
+    }
+
+    private void OpenProtocolRules()
+    {
+        if (DetachedWindows.IsSupported)
+        {
+            DetachedWindows.OpenOrActivateProtocol(Workspace.Id, Workspace.Name);
+        }
+        else
+        {
+            _isProtoDrawerOpen = !_isProtoDrawerOpen;
+        }
     }
 
     private static string GetWidgetDisplayName(WidgetConfig widget)

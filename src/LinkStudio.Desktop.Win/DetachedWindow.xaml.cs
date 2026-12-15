@@ -15,20 +15,31 @@ public partial class DetachedWindow : Window
 {
     private readonly WorkbenchSettings _workbenchSettings;
     private readonly bool _isWidget;
+    private readonly bool _isProtocol;
 
     public DetachedWindow(
         IServiceProvider serviceProvider,
         string workspaceId,
         string? widgetId,
-        string displayTitle)
+        string displayTitle,
+        bool isProtocolMode = false)
     {
         _workbenchSettings = serviceProvider.GetRequiredService<WorkbenchSettings>();
-        _isWidget = !string.IsNullOrEmpty(widgetId);
+        _isProtocol = isProtocolMode;
+        _isWidget = !isProtocolMode && !string.IsNullOrEmpty(widgetId);
 
         Resources.Add("services", serviceProvider);
         InitializeComponent();
 
-        if (_isWidget)
+        if (_isProtocol)
+        {
+            Width = 1160;
+            Height = 780;
+            MinWidth = 780;
+            MinHeight = 540;
+            KindText.Text = "协议";
+        }
+        else if (_isWidget)
         {
             Width = 760;
             Height = 520;
@@ -54,7 +65,8 @@ public partial class DetachedWindow : Window
             Parameters = new Dictionary<string, object?>
             {
                 [nameof(DetachedWindowRoot.WorkspaceId)] = workspaceId,
-                [nameof(DetachedWindowRoot.WidgetId)] = widgetId
+                [nameof(DetachedWindowRoot.WidgetId)] = widgetId,
+                [nameof(DetachedWindowRoot.IsProtocolMode)] = isProtocolMode
             }
         });
 
@@ -67,11 +79,11 @@ public partial class DetachedWindow : Window
 
     public void SetDisplayTitle(string displayTitle)
     {
-        var clean = string.IsNullOrWhiteSpace(displayTitle)
-            ? (_isWidget ? "独立组件" : "未命名画板")
-            : displayTitle.Trim();
-        TitleText.Text = clean;
-        Title = $"{clean} - LinkStudio";
+        var fallback = _isProtocol ? "协议规则" : (_isWidget ? "独立组件" : "未命名画板");
+        var clean = string.IsNullOrWhiteSpace(displayTitle) ? fallback : displayTitle.Trim();
+        var shown = _isProtocol ? $"{clean} - 协议规则" : clean;
+        TitleText.Text = shown;
+        Title = $"{shown} - LinkStudio";
     }
 
     private void HandleWorkbenchSettingsChanged()
