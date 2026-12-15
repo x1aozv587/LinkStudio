@@ -204,20 +204,18 @@
                 </button>
             </div>
 
-            <button type="button"
-                    class="ls-pill-toggle @(SessionHub.CompiledRules.Count > 0 ? "is-active" : string.Empty)"
-                    title="@(FilterWindowService.IsSupported ? "打开独立搜索与过滤窗口" : "仅桌面端支持独立搜索窗口")"
-                    disabled="@(!FilterWindowService.IsSupported)"
-                    @onclick="FilterWindowService.OpenOrActivate">
-                搜索@(SessionHub.CompiledRules.Count > 0 ? $" ({SessionHub.CompiledRules.Count})" : string.Empty)
-            </button>
-
-            <button type="button"
-                    class="ls-pill-toggle @(Settings.Serial.AutoScroll ? "is-active" : string.Empty)"
-                    title="收到新数据时自动滚到底部"
-                    @onclick="ToggleAutoScroll">
-                自动滚屏
-            </button>
+            @if (FolderPicker.IsSupported)
+            {
+                <button type="button"
+                        class="ls-icon-btn"
+                        title="打开串口日志保存目录（方便快速找到 .log 文件）"
+                        aria-label="打开串口日志保存目录"
+                        @onclick="OpenSerialLogFolder">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                    </svg>
+                </button>
+            }
 
             <button type="button"
                     class="ls-icon-btn"
@@ -306,7 +304,7 @@
     }
 
     <!-- 中间超大接收区：支持焦点内 Ctrl+A 仅全选接收区、拖拽连带时间复制、双击复制整行 -->
-    <section class="ls-receive-stage" aria-label="数据接收区">
+    <section class="ls-receive-stage" aria-label="数据接收区" @ref="_receiveStageRef">
         <div class="ls-terminal-viewport ls-mono"
              tabindex="0"
              style="font-size: @(Settings.Serial.FontSizePx)px;"
@@ -385,7 +383,12 @@
                 }
                 <span>RX <strong class="ls-text-rx">@_rxBytes.ToString("N0")</strong> B</span>
                 <span>TX <strong class="ls-text-tx">@_txBytes.ToString("N0")</strong> B</span>
-                <span>@_entries.Count 条</span>
+                @{
+                    var totalRetained = SessionHub.EntryCount;
+                }
+                <span title="@($"当前窗口显示 {_entries.Count:N0} 条，内存保留共 {totalRetained:N0} 条（上限 {TerminalSessionHub.MaxRetainedEntries:N0} 条，搜索覆盖全量内存）")">
+                    @(totalRetained > _entries.Count ? $"{_entries.Count:N0} / {totalRetained:N0} 条" : $"{_entries.Count:N0} 条")
+                </span>
 
                 @{
                     var isFollowing = Settings.Serial.AutoScroll && !_userScrolledUp;
@@ -407,7 +410,35 @@
                 </button>
             </div>
 
-            <div class="ls-font-control">
+            <div class="ls-status-right-tools">
+                <button type="button"
+                        class="ls-pill-toggle ls-pill-toggle-sm @(Settings.Serial.AutoScroll ? "is-active" : string.Empty)"
+                        title="收到新数据时自动滚到底部"
+                        @onclick="ToggleAutoScroll">
+                    自动滚屏
+                </button>
+
+                <div class="ls-status-search-split" role="group" aria-label="终端搜索操作">
+                    <button type="button"
+                            class="ls-pill-toggle ls-pill-toggle-sm @(SessionHub.CompiledRules.Count > 0 || FilterWindowService.OpenCount > 0 ? "is-active" : string.Empty)"
+                            title="@(FilterWindowService.IsSupported ? "打开或聚焦独立搜索窗口 (Ctrl+F)" : "仅桌面端支持独立搜索窗口")"
+                            disabled="@(!FilterWindowService.IsSupported)"
+                            @onclick="FilterWindowService.OpenOrActivate">
+                        搜索@(FilterWindowService.OpenCount > 0 ? $" ({FilterWindowService.OpenCount})" : (SessionHub.CompiledRules.Count > 0 ? $" ({SessionHub.CompiledRules.Count})" : string.Empty))
+                    </button>
+                    @if (FilterWindowService.IsSupported)
+                    {
+                        <button type="button"
+                                class="ls-icon-btn ls-icon-btn-sm ls-status-new-search-btn"
+                                title="多开一个新的独立搜索窗口"
+                                aria-label="多开一个新的独立搜索窗口"
+                                @onclick="() => FilterWindowService.OpenNew()">
+                            +
+                        </button>
+                    }
+                </div>
+
+                <div class="ls-font-control">
                 <label for="ls-font-slider" class="ls-inline-label">字号</label>
                 <input id="ls-font-slider"
                        class="ls-range"
@@ -426,6 +457,7 @@
                            @onchange="OnFontSizeInput" />
                     <span class="ls-number-unit">px</span>
                 </div>
+            </div>
             </div>
         </div>
     </section>
@@ -992,6 +1024,9 @@
     private bool _pendingScrollToBottom;
     private bool _disposed;
 
+    private ElementReference _receiveStageRef;
+    private IJSObjectReference? _ctrlFWatcher;
+
     private long _rxBytes;
     private long _txBytes;
     private Timer? _uiRefreshThrottleTimer;
@@ -1012,10 +1047,11 @@
     {
         _uiRefreshThrottleTimer = new Timer(OnUiRefreshThrottleElapsed, null, Timeout.Infinite, Timeout.Infinite);
         _baudRateText = Settings.Serial.DefaultBaudRate.ToString(CultureInfo.InvariantCulture);
-        _entries = SessionHub.GetEntriesSnapshot();
+        _entries = SessionHub.GetEntriesTailSnapshot(Settings.Serial.MaxDisplayLines);
         Settings.Changed += HandleSettingsChanged;
         SessionHub.RulesChanged += HandleFilterRulesChanged;
         SessionHub.JumpToEntryRequested += HandleJumpToEntryRequested;
+        FilterWindowService.Changed += HandleFilterWindowsChanged;
         DeviceChangeMonitor.DevicesChanged += HandleHardwareDevicesChanged;
         RefreshPorts();
 
@@ -1031,7 +1067,7 @@
         if (IsVisible && !_wasVisible)
         {
             // 从其他页面切回终端时，立刻同步一次最新日志快照并滚到底部（若未上翻）。
-            _entries = SessionHub.GetEntriesSnapshot();
+            _entries = SessionHub.GetEntriesTailSnapshot(Settings.Serial.MaxDisplayLines);
             if (Settings.Serial.AutoScroll && !_userScrolledUp)
             {
                 _pendingScrollToBottom = true;
@@ -1054,6 +1090,8 @@
                     "attachAutoScrollWatcher", _outputRef, _dotNetRef);
                 _sendKeyHandler = await _jsModule.InvokeAsync<IJSObjectReference?>(
                     "attachSendTextareaKeyHandler", _sendTextareaRef, _dotNetRef);
+                _ctrlFWatcher = await _jsModule.InvokeAsync<IJSObjectReference?>(
+                    "attachCtrlFInterceptor", _dotNetRef, _receiveStageRef);
             }
             catch (Exception error)
             {
@@ -1073,6 +1111,38 @@
                 // 页面断开时忽略脚本调用异常。
             }
         }
+    }
+
+    private void HandleFilterWindowsChanged()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void OpenSerialLogFolder()
+    {
+        var dir = _logRecorder is not null
+            ? Path.GetDirectoryName(_logRecorder.FilePath) ?? Settings.Serial.SerialLogDirectory
+            : Settings.Serial.SerialLogDirectory;
+        if (!FolderPicker.OpenFolder(dir))
+        {
+            ShowTerminalToast("打开日志目录失败");
+        }
+    }
+
+    [JSInvokable]
+    public void OnCtrlFRequested()
+    {
+        if (_disposed || !FilterWindowService.IsSupported)
+        {
+            return;
+        }
+
+        FilterWindowService.OpenOrActivate();
     }
 
     [JSInvokable]
@@ -1391,15 +1461,22 @@
                 return;
             }
 
-            // 主动跳转到历史命中项时暂停自动贴底，避免下一包数据立刻把视角拉回底部。
+            // 主动跳转到历史命中项时暂停自动贴底，避免下一包数据立刻把视角拉回底部；
+            // 若该条目早于当前尾部渲染窗口（20 万条历史中的旧条目），自动切换到包含该条目的上下文窗口。
             _jumpTargetEntryId = entryId;
             _userScrolledUp = true;
+            if (!_entries.Any(e => e.EntryId == entryId))
+            {
+                _entries = SessionHub.GetEntriesWindowAround(entryId, Settings.Serial.MaxDisplayLines);
+            }
+
             StateHasChanged();
 
             if (_jsModule is not null)
             {
                 try
                 {
+                    await Task.Yield();
                     await _jsModule.InvokeVoidAsync("scrollToEntry", _outputRef, entryId);
                 }
                 catch (JSDisconnectedException)
@@ -2312,26 +2389,38 @@
 
     private void OnUiRefreshThrottleElapsed(object? state)
     {
-        Interlocked.Exchange(ref _uiRefreshScheduled, 0);
         if (_disposed || !IsVisible)
         {
+            Interlocked.Exchange(ref _uiRefreshScheduled, 0);
             return;
         }
 
+        // 严格背压：等 UI 线程真正完成本轮渲染后再释放 _uiRefreshScheduled，
+        // 避免高速收包时不断堆积 InvokeAsync 把 WPF 主线程队列塞爆导致按钮与关闭键失灵。
         _ = InvokeAsync(() =>
         {
-            if (_disposed || !IsVisible)
+            try
             {
-                return;
-            }
+                if (_disposed || !IsVisible)
+                {
+                    return;
+                }
 
-            _entries = SessionHub.GetEntriesSnapshot();
-            if (Settings.Serial.AutoScroll && !_userScrolledUp)
+                if (!_userScrolledUp)
+                {
+                    _entries = SessionHub.GetEntriesTailSnapshot(Settings.Serial.MaxDisplayLines);
+                    if (Settings.Serial.AutoScroll)
+                    {
+                        _pendingScrollToBottom = true;
+                    }
+                }
+
+                StateHasChanged();
+            }
+            finally
             {
-                _pendingScrollToBottom = true;
+                Interlocked.Exchange(ref _uiRefreshScheduled, 0);
             }
-
-            StateHasChanged();
         });
     }
 
@@ -2340,17 +2429,20 @@
         SessionHub.AddEntry(
             new TerminalLogEntry(SessionHub.NextEntryId(), DateTimeOffset.Now, "SYS", null, [], message),
             Settings.Serial.MaxDisplayLines);
-        _entries = SessionHub.GetEntriesSnapshot();
-        if (Settings.Serial.AutoScroll && !_userScrolledUp)
+        if (!_userScrolledUp)
         {
-            _pendingScrollToBottom = true;
+            _entries = SessionHub.GetEntriesTailSnapshot(Settings.Serial.MaxDisplayLines);
+            if (Settings.Serial.AutoScroll)
+            {
+                _pendingScrollToBottom = true;
+            }
         }
     }
 
     private void TrimEntriesToLimit()
     {
         SessionHub.TrimEntries(Settings.Serial.MaxDisplayLines);
-        _entries = SessionHub.GetEntriesSnapshot();
+        _entries = SessionHub.GetEntriesTailSnapshot(Settings.Serial.MaxDisplayLines);
     }
 
     private void ClearEntries()
@@ -2568,6 +2660,7 @@
         Settings.Changed -= HandleSettingsChanged;
         SessionHub.RulesChanged -= HandleFilterRulesChanged;
         SessionHub.JumpToEntryRequested -= HandleJumpToEntryRequested;
+        FilterWindowService.Changed -= HandleFilterWindowsChanged;
         DeviceChangeMonitor.DevicesChanged -= HandleHardwareDevicesChanged;
 
         try
@@ -2582,7 +2675,7 @@
             await StopSessionAsync();
         }
 
-        foreach (var handle in new[] { _scrollWatcher, _sendKeyHandler })
+        foreach (var handle in new[] { _scrollWatcher, _sendKeyHandler, _ctrlFWatcher })
         {
             if (handle is not null)
             {

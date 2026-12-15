@@ -41,6 +41,8 @@ internal sealed class UnsupportedFolderPickerService : IFolderPickerService
 
     public Task<string?> PickFolderAsync(string title, string? initialDirectory = null) =>
         Task.FromResult<string?>(null);
+
+    public bool OpenFolder(string folderPath) => false;
 }
 
 internal sealed class UnsupportedFilePickerService : IFilePickerService
@@ -61,7 +63,17 @@ internal sealed class UnsupportedFilterWindowService : IFilterWindowService
 {
     public bool IsSupported => false;
 
+    public int OpenCount => 0;
+
+    public event Action? Changed
+    {
+        add { }
+        remove { }
+    }
+
     public void OpenOrActivate() { }
+
+    public void OpenNew(string? initialPattern = null, bool isRegex = false, bool matchCase = false, bool wholeWord = false) { }
 
     public void Close() { }
 }

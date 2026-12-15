@@ -78,11 +78,15 @@ namespace LinkStudio.UI.State
     /// </summary>
     public sealed class TerminalSessionHub
     {
+        public const int MaxRetainedEntries = 200_000;
+        private const int TrimBatchOverflow = 5_000;
+
         public static readonly string[] FilterColors = ["amber", "emerald", "pink", "sky", "violet"];
 
         private readonly object _gate = new();
         private readonly List<TerminalLogEntry> _entries = [];
         private readonly List<TerminalFilterRule> _rules = [];
+        private readonly Dictionary<Guid, IReadOnlyList<CompiledFilterRule>> _windowCompiledRules = new();
         private IReadOnlyList<CompiledFilterRule> _compiledRules = [];
         private readonly Queue<ParsedFrame> _parsedFrames = new(512);
         private readonly Dictionary<string, LiveFieldState> _liveFields = new(StringComparer.Ordinal);
@@ -463,6 +467,17 @@ namespace LinkStudio.UI.State
             }
         }
 
+        public long LatestEntryId
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _entries.Count > 0 ? _entries[^1].EntryId : 0L;
+                }
+            }
+        }
+
         public IReadOnlyList<CompiledFilterRule> CompiledRules => _compiledRules;
 
         public IReadOnlyList<TerminalLogEntry> GetEntriesSnapshot()
@@ -470,6 +485,144 @@ namespace LinkStudio.UI.State
             lock (_gate)
             {
                 return _entries.ToArray();
+            }
+        }
+
+        public IReadOnlyList<TerminalLogEntry> GetEntriesTailSnapshot(int maxCount)
+        {
+            lock (_gate)
+            {
+                var limit = Math.Max(maxCount, 50);
+                if (_entries.Count <= limit)
+                {
+                    return _entries.ToArray();
+                }
+
+                var start = _entries.Count - limit;
+                var result = new TerminalLogEntry[limit];
+                _entries.CopyTo(start, result, 0, limit);
+                return result;
+            }
+        }
+
+        public IReadOnlyList<TerminalLogEntry> GetEntriesSince(long afterEntryId)
+        {
+            lock (_gate)
+            {
+                if (_entries.Count == 0 || _entries[^1].EntryId <= afterEntryId)
+                {
+                    return [];
+                }
+
+                // 条目按 EntryId 严格递增，二分定位第一条 > afterEntryId 的索引，实现高速增量扫描。
+                var lo = 0;
+                var hi = _entries.Count - 1;
+                var firstIdx = _entries.Count;
+                while (lo <= hi)
+                {
+                    var mid = lo + ((hi - lo) / 2);
+                    if (_entries[mid].EntryId > afterEntryId)
+                    {
+                        firstIdx = mid;
+                        hi = mid - 1;
+                    }
+                    else
+                    {
+                        lo = mid + 1;
+                    }
+                }
+
+                if (firstIdx >= _entries.Count)
+                {
+                    return [];
+                }
+
+                var count = _entries.Count - firstIdx;
+                var result = new TerminalLogEntry[count];
+                _entries.CopyTo(firstIdx, result, 0, count);
+                return result;
+            }
+        }
+
+        public IReadOnlyList<TerminalLogEntry> GetEntriesWindowAround(long targetEntryId, int maxCount)
+        {
+            lock (_gate)
+            {
+                var limit = Math.Max(maxCount, 50);
+                if (_entries.Count <= limit)
+                {
+                    return _entries.ToArray();
+                }
+
+                var idx = -1;
+                var lo = 0;
+                var hi = _entries.Count - 1;
+                while (lo <= hi)
+                {
+                    var mid = lo + ((hi - lo) / 2);
+                    var midId = _entries[mid].EntryId;
+                    if (midId == targetEntryId)
+                    {
+                        idx = mid;
+                        break;
+                    }
+                    if (midId < targetEntryId)
+                    {
+                        lo = mid + 1;
+                    }
+                    else
+                    {
+                        hi = mid - 1;
+                    }
+                }
+
+                if (idx < 0)
+                {
+                    return GetEntriesTailSnapshot(limit);
+                }
+
+                var half = limit / 2;
+                var start = Math.Clamp(idx - half, 0, _entries.Count - limit);
+                var result = new TerminalLogEntry[limit];
+                _entries.CopyTo(start, result, 0, limit);
+                return result;
+            }
+        }
+
+        public void SetWindowCompiledRules(Guid windowId, IReadOnlyList<CompiledFilterRule> rules)
+        {
+            lock (_gate)
+            {
+                if (rules.Count == 0)
+                {
+                    _windowCompiledRules.Remove(windowId);
+                }
+                else
+                {
+                    _windowCompiledRules[windowId] = rules;
+                }
+
+                RebuildCompiledRulesUnsafe();
+            }
+
+            RulesChanged?.Invoke();
+        }
+
+        public void RemoveWindowCompiledRules(Guid windowId)
+        {
+            var removed = false;
+            lock (_gate)
+            {
+                removed = _windowCompiledRules.Remove(windowId);
+                if (removed)
+                {
+                    RebuildCompiledRulesUnsafe();
+                }
+            }
+
+            if (removed)
+            {
+                RulesChanged?.Invoke();
             }
         }
 
@@ -486,14 +639,7 @@ namespace LinkStudio.UI.State
             lock (_gate)
             {
                 _entries.Add(entry);
-                // 用户向上翻阅历史时暂停顶部裁剪（保留至多 5000 行安全上限），防止正在阅读的内容被顶走。
-                var limit = preserveTop
-                    ? Math.Max(maxDisplayLines, 5000)
-                    : Math.Max(maxDisplayLines, 50);
-                if (_entries.Count > limit)
-                {
-                    _entries.RemoveRange(0, _entries.Count - limit);
-                }
+                TrimRetainedUnsafe();
             }
 
             EntriesChanged?.Invoke();
@@ -513,13 +659,7 @@ namespace LinkStudio.UI.State
                     _entries.Add(entries[i]);
                 }
 
-                var limit = preserveTop
-                    ? Math.Max(maxDisplayLines, 5000)
-                    : Math.Max(maxDisplayLines, 50);
-                if (_entries.Count > limit)
-                {
-                    _entries.RemoveRange(0, _entries.Count - limit);
-                }
+                TrimRetainedUnsafe();
             }
 
             EntriesChanged?.Invoke();
@@ -527,13 +667,14 @@ namespace LinkStudio.UI.State
 
         public void TrimEntries(int maxDisplayLines)
         {
+            // 内存保留区统一保留至多 200,000 条（供全文搜索与独立搜索窗回溯），
+            // 主终端 DOM 渲染窗口由 GetEntriesTailSnapshot(maxDisplayLines) 独立控制。
             var changed = false;
             lock (_gate)
             {
-                var limit = Math.Max(maxDisplayLines, 50);
-                if (_entries.Count > limit)
+                if (_entries.Count > MaxRetainedEntries)
                 {
-                    _entries.RemoveRange(0, _entries.Count - limit);
+                    _entries.RemoveRange(0, _entries.Count - MaxRetainedEntries);
                     changed = true;
                 }
             }
@@ -541,6 +682,15 @@ namespace LinkStudio.UI.State
             if (changed)
             {
                 EntriesChanged?.Invoke();
+            }
+        }
+
+        private void TrimRetainedUnsafe()
+        {
+            // 超过 205,000 时一次性裁剪回 200,000，避免每条日志都触发 O(N) 数组搬移。
+            if (_entries.Count > MaxRetainedEntries + TrimBatchOverflow)
+            {
+                _entries.RemoveRange(0, _entries.Count - MaxRetainedEntries);
             }
         }
 
@@ -733,7 +883,13 @@ namespace LinkStudio.UI.State
 
         private void RebuildCompiledRulesUnsafe()
         {
-            _compiledRules = TerminalFilterEngine.CompileEnabledRules(_rules);
+            var merged = TerminalFilterEngine.CompileEnabledRules(_rules);
+            foreach (var winRules in _windowCompiledRules.Values)
+            {
+                merged.AddRange(winRules);
+            }
+
+            _compiledRules = merged;
         }
 
         private sealed class NumericSeriesBuffer

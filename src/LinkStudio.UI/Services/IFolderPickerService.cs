@@ -10,5 +10,10 @@ namespace LinkStudio.UI.Services
         bool IsSupported { get; }
 
         Task<string?> PickFolderAsync(string title, string? initialDirectory = null);
+
+        /// <summary>
+        /// 在系统文件管理器中打开指定文件夹（若不存在则自动创建）。
+        /// </summary>
+        bool OpenFolder(string folderPath);
     }
 }
