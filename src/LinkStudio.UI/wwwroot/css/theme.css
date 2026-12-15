@@ -6824,3 +6824,617 @@ input[type="number"] {
     border-radius: 8px;
     font-size: 12.5px;
 }
+
+/* ===== 协议表单 / 设备参数配置面板（ConfigFormWidget & ConfigFormEditor） ===== */
+
+.ls-cf-widget {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.ls-cf-sections {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.ls-cf-card {
+    border-radius: 10px;
+    border: 1px solid var(--ls-border);
+    background: var(--ls-bg-canvas);
+    overflow: hidden;
+}
+
+.ls-cf-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 12px;
+    background: color-mix(in srgb, var(--ls-accent) 14%, var(--ls-bg-surface));
+    border-bottom: 1px solid color-mix(in srgb, var(--ls-accent) 24%, var(--ls-border));
+}
+
+.ls-cf-card.is-collapsed .ls-cf-card-head {
+    border-bottom: none;
+}
+
+.ls-cf-card-head-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    cursor: pointer;
+    user-select: none;
+    min-width: 0;
+}
+
+.ls-cf-chevron {
+    font-size: 11px;
+    color: var(--ls-accent);
+}
+
+.ls-cf-card-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--ls-text-primary);
+}
+
+.ls-cf-dirty-badge {
+    font-size: 11px;
+    font-weight: 600;
+    color: #D97706;
+    background: rgba(245, 158, 11, 0.14);
+    padding: 1px 6px;
+    border-radius: 99px;
+}
+
+.ls-cf-card-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.ls-cf-act-btn {
+    height: 26px;
+    padding: 0 11px;
+    border-radius: 6px;
+    border: 1px solid var(--ls-border-strong);
+    background: var(--ls-bg-surface);
+    color: var(--ls-text-primary);
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    cursor: pointer;
+    transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.ls-cf-act-btn:hover:not(:disabled) {
+    border-color: var(--ls-accent);
+    background: var(--ls-accent-soft);
+    color: var(--ls-accent);
+}
+
+.ls-cf-act-btn.is-write:hover:not(:disabled) {
+    border-color: #059669;
+    background: rgba(16, 185, 129, 0.14);
+    color: #059669;
+}
+
+.ls-cf-act-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.ls-cf-status-pill {
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 99px;
+}
+
+.ls-cf-status-pill.is-ok {
+    background: rgba(16, 185, 129, 0.12);
+    color: #059669;
+}
+
+.ls-cf-status-pill.is-busy {
+    background: var(--ls-accent-soft);
+    color: var(--ls-accent);
+}
+
+.ls-cf-status-pill.is-error {
+    background: rgba(239, 68, 68, 0.12);
+    color: #DC2626;
+}
+
+.ls-cf-card-body {
+    padding: 10px 12px;
+}
+
+.ls-cf-form-grid {
+    display: grid;
+    gap: 10px 14px;
+    align-items: end;
+}
+
+.ls-cf-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.ls-cf-field.is-inline-check {
+    justify-content: flex-end;
+    min-height: 34px;
+}
+
+.ls-cf-field-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ls-text-secondary);
+}
+
+.ls-cf-field-unit {
+    font-style: normal;
+    font-weight: 500;
+    color: var(--ls-text-muted);
+    margin-left: 3px;
+}
+
+.ls-cf-input {
+    width: 100%;
+    height: 32px;
+    padding: 0 9px;
+    border-radius: 7px;
+    font-size: 12.5px;
+}
+
+.ls-cf-input.is-readonly {
+    background: var(--ls-bg-hover);
+    color: var(--ls-text-primary);
+}
+
+.ls-cf-readonly-wrap {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.ls-cf-copy-btn {
+    flex: 0 0 auto;
+}
+
+.ls-cf-slider-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.ls-cf-slider-num {
+    width: 84px;
+    flex: 0 0 84px;
+}
+
+.ls-cf-range {
+    flex: 1;
+    min-width: 80px;
+    accent-color: var(--ls-accent);
+    cursor: pointer;
+}
+
+.ls-cf-duration {
+    flex: 0 0 auto;
+    font-size: 11.5px;
+    color: var(--ls-text-secondary);
+    white-space: nowrap;
+}
+
+.ls-cf-select,
+.ls-cf-select .ls-select-trigger {
+    width: 100%;
+    height: 32px;
+}
+
+.ls-cf-check-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--ls-text-secondary);
+    cursor: pointer;
+    user-select: none;
+}
+
+.ls-cf-check-label.is-checked {
+    color: var(--ls-text-primary);
+    font-weight: 600;
+}
+
+.ls-cf-inline-bits {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-height: 32px;
+}
+
+.ls-cf-inline-bit {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 7px;
+    border-radius: 6px;
+    border: 1px solid var(--ls-border);
+    background: var(--ls-bg-surface);
+    font-size: 11.5px;
+    color: var(--ls-text-secondary);
+    cursor: pointer;
+    user-select: none;
+}
+
+.ls-cf-inline-bit.is-checked {
+    border-color: var(--ls-accent);
+    background: var(--ls-accent-soft);
+    color: var(--ls-accent);
+    font-weight: 600;
+}
+
+.ls-cf-bit-matrix {
+    display: grid;
+    gap: 6px 12px;
+}
+
+.ls-cf-matrix-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 7px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: var(--ls-text-secondary);
+    cursor: pointer;
+    user-select: none;
+    transition: background 0.1s ease, color 0.1s ease;
+}
+
+.ls-cf-matrix-item:hover {
+    background: var(--ls-bg-hover);
+}
+
+.ls-cf-matrix-item.is-checked {
+    color: #D97706;
+    font-weight: 600;
+    background: rgba(245, 158, 11, 0.08);
+}
+
+.ls-cf-repeat-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ls-cf-subcard {
+    border-radius: 8px;
+    border: 1px solid var(--ls-border);
+    background: var(--ls-bg-surface);
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ls-cf-subcard-head {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--ls-accent);
+}
+
+.ls-cf-table-wrap {
+    overflow: auto;
+    max-height: 360px;
+}
+
+.ls-cf-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+}
+
+.ls-cf-table th,
+.ls-cf-table td {
+    padding: 5px 6px;
+    border-bottom: 1px solid var(--ls-border);
+    text-align: left;
+    white-space: nowrap;
+}
+
+.ls-cf-table th {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ls-text-secondary);
+    background: var(--ls-bg-surface);
+    position: sticky;
+    top: 0;
+    z-index: 1;
+}
+
+.ls-cf-col-idx {
+    width: 34px;
+    color: var(--ls-text-muted);
+    text-align: center;
+}
+
+.ls-cf-table-input {
+    width: 100%;
+    min-width: 72px;
+    height: 27px;
+    padding: 0 7px;
+    border-radius: 5px;
+    font-size: 12px;
+}
+
+.ls-cf-table-select,
+.ls-cf-table-select .ls-select-trigger {
+    height: 27px;
+    min-width: 96px;
+}
+
+.ls-cf-snapshot-bar {
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--ls-border);
+    background: var(--ls-bg-canvas);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.ls-cf-snapshot-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    color: var(--ls-text-secondary);
+}
+
+.ls-cf-snapshot-ops {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.ls-cf-snapshot-area {
+    width: 100%;
+    height: auto;
+    min-height: 110px;
+    line-height: 1.45;
+    resize: vertical;
+    font-size: 11.5px;
+    padding: 8px 10px;
+}
+
+/* ConfigFormEditor 抽屉内排版 */
+.ls-cf-config-drawer {
+    width: min(980px, 94vw);
+}
+
+.ls-cf-drawer-body {
+    padding: 12px 16px 120px;
+    overflow: auto;
+}
+
+.ls-cf-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.ls-cf-editor-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.ls-cf-editor-tabs,
+.ls-cf-import-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.ls-cf-import-select {
+    min-width: 170px;
+}
+
+.ls-cf-editor-split {
+    display: grid;
+    grid-template-columns: 250px minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+}
+
+.ls-cf-sec-list-pane,
+.ls-cf-sec-detail-pane {
+    padding: 10px;
+    border-radius: 10px;
+    border: 1px solid var(--ls-border);
+    background: var(--ls-bg-canvas);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+}
+
+.ls-cf-sec-detail-pane .ls-proto-field > .ls-input {
+    flex: 0 0 auto;
+    width: 100%;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 8px;
+    font-size: 12.5px;
+}
+
+.ls-cf-sec-detail-pane .ls-proto-field .ls-select-box,
+.ls-cf-sec-detail-pane .ls-proto-field .ls-select-trigger {
+    width: 100%;
+    min-width: 0;
+    height: 34px;
+}
+
+.ls-cf-editor .ls-combobox-option {
+    white-space: nowrap;
+}
+
+.ls-cf-sec-detail-pane .ls-select-menu {
+    left: 0;
+    right: auto;
+    min-width: 100%;
+    width: max-content;
+    max-width: 280px;
+}
+
+.ls-cf-field-row:not(.ls-cf-field-row-sub) .ls-select-menu {
+    left: auto;
+    right: 0;
+}
+
+.ls-cf-sec-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.ls-cf-sec-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 7px 8px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: var(--ls-bg-surface);
+    cursor: pointer;
+}
+
+.ls-cf-sec-item.is-selected {
+    border-color: var(--ls-accent);
+    background: var(--ls-accent-soft);
+}
+
+.ls-cf-sec-item-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    font-size: 12px;
+}
+
+.ls-cf-sec-item-main strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ls-cf-sec-item-main span {
+    font-size: 10.5px;
+    color: var(--ls-text-muted);
+}
+
+.ls-cf-sec-item-ops {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.ls-cf-action-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--ls-border);
+    background: var(--ls-bg-surface);
+}
+
+.ls-cf-action-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.ls-cf-action-row .ls-input {
+    height: 32px;
+    padding: 0 9px;
+    border-radius: 7px;
+}
+
+.ls-cf-action-select,
+.ls-cf-action-select .ls-select-trigger {
+    min-width: 155px;
+    height: 32px;
+}
+
+.ls-cf-field-editor-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.ls-cf-field-editor-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 9px;
+    border-radius: 8px;
+    border: 1px solid var(--ls-border);
+    background: var(--ls-bg-surface);
+}
+
+.ls-cf-field-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.ls-cf-field-row .ls-input {
+    height: 32px;
+    padding: 0 9px;
+    border-radius: 7px;
+}
+
+.ls-cf-field-row-sub {
+    flex-wrap: wrap;
+}
+
+.ls-cf-kind-select,
+.ls-cf-kind-select .ls-select-trigger {
+    min-width: 126px;
+    height: 32px;
+}
+
+.ls-cf-json-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ls-cf-json-area {
+    width: 100%;
+    height: auto;
+    min-height: 460px;
+    line-height: 1.5;
+    font-size: 12px;
+    padding: 10px 12px;
+    resize: vertical;
+}
+
+.ls-cf-json-actions {
+    display: flex;
+    justify-content: flex-end;
+}

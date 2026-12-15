@@ -161,6 +161,7 @@
                 <button type="button" class="ls-ws-edit-chip" @onclick="() => AddWidgetAsync(WidgetKind.KpiCard)">+ 指标组</button>
                 <button type="button" class="ls-ws-edit-chip" @onclick="() => AddWidgetAsync(WidgetKind.LogTable)">+ 日志表</button>
                 <button type="button" class="ls-ws-edit-chip" @onclick="() => AddWidgetAsync(WidgetKind.CommandDeck)">+ 指令组</button>
+                <button type="button" class="ls-ws-edit-chip" @onclick="() => AddWidgetAsync(WidgetKind.ConfigForm)">+ 协议表单</button>
                 <button type="button" class="ls-ws-edit-chip" @onclick="() => AddWidgetAsync(WidgetKind.FieldTable)">+ 字段表</button>
                 <button type="button" class="ls-ws-edit-chip" @onclick="() => AddWidgetAsync(WidgetKind.Skyplot)">+ 天空图</button>
                 <button type="button" class="ls-ws-edit-chip" @onclick="() => AddWidgetAsync(WidgetKind.SatelliteSnr)">+ 载噪比</button>
@@ -212,6 +213,7 @@
                     <button type="button" class="ls-quick-add-btn" @onclick="() => AddWidgetAsync(WidgetKind.FieldTable)">+ 实时字段表</button>
                     <button type="button" class="ls-quick-add-btn" @onclick="() => AddWidgetAsync(WidgetKind.LogTable)">+ 自定义日志表</button>
                     <button type="button" class="ls-quick-add-btn" @onclick="() => AddWidgetAsync(WidgetKind.CommandDeck)">+ 快捷指令组</button>
+                    <button type="button" class="ls-quick-add-btn" @onclick="() => AddWidgetAsync(WidgetKind.ConfigForm)">+ 协议配置面板</button>
                 </div>
             </div>
         }
@@ -479,6 +481,14 @@
                                    ProtocolRules="Workspace.ProtocolRules"
                                    OnConfigChanged="OnWorkspaceMutated" />
                 break;
+
+            case WidgetKind.ConfigForm:
+                <ConfigFormWidget Config="widget"
+                                  Frames="_logFrames"
+                                  ProtocolRules="Workspace.ProtocolRules"
+                                  ActiveHub="_activeHub"
+                                  OnConfigChanged="OnWorkspaceMutated" />
+                break;
         }
     </text>;
     private static readonly (int Cols, string Label)[] _spanOptions =
@@ -662,6 +672,7 @@
             WidgetKind.FieldTable => "实时字段表",
             WidgetKind.LogTable => "自定义日志表",
             WidgetKind.CommandDeck => "快捷指令组",
+            WidgetKind.ConfigForm => "协议配置面板",
             _ => "独立组件"
         };
     }
