@@ -40,7 +40,12 @@ namespace LinkStudio.Core.Workspaces
         /// <summary>
         /// 快捷指令按钮组（支持文本 / HEX 一键下发到当前画板绑定的数据源）。
         /// </summary>
-        CommandDeck = 6
+        CommandDeck = 6,
+
+        /// <summary>
+        /// 协议表单 / 设备参数配置面板（与 .lp 协议双向 READ/WRITE 联动）。
+        /// </summary>
+        ConfigForm = 7
     }
 
     public sealed class CommandButtonConfig
@@ -177,6 +182,9 @@ namespace LinkStudio.Core.Workspaces
         // 日志表协议发送栏的快捷预设列表（随 .lw 持久化与分享）。
         public List<LogTxPresetConfig> LogTxPresets { get; set; } = [];
 
+        // 协议表单组件的分组与控件配置（随 .lw 持久化与分享）。
+        public ConfigFormSpec? ConfigForm { get; set; }
+
         public static WidgetConfig CreateDefault(WidgetKind type) => type switch
         {
             WidgetKind.Waveform => new WidgetConfig
@@ -240,6 +248,67 @@ namespace LinkStudio.Core.Workspaces
                     new CommandButtonConfig { Label = "开始采集", Payload = "AT+START", IsHex = false, AppendCrLf = true, ColorKey = "emerald" },
                     new CommandButtonConfig { Label = "停止采集", Payload = "AT+STOP", IsHex = false, AppendCrLf = true, ColorKey = "amber" }
                 ]
+            },
+            WidgetKind.ConfigForm => new WidgetConfig
+            {
+                Type = WidgetKind.ConfigForm,
+                Title = "协议配置面板",
+                ColSpan = 12,
+                ConfigForm = new ConfigFormSpec
+                {
+                    ShowGlobalToolbar = true,
+                    Sections =
+                    [
+                        new ConfigFormSection
+                        {
+                            Title = "设备信息（示例只读卡）",
+                            Layout = ConfigSectionLayout.Form,
+                            Columns = 2,
+                            ReadAction = new ConfigActionSpec
+                            {
+                                Label = "READ",
+                                Steps = [new ConfigActionStep { Payload = "AT+INFO?", IsHex = false, AppendCrLf = true }]
+                            },
+                            Fields =
+                            [
+                                new ConfigFormField { Label = "设备名称", FieldKey = "device.name", Kind = ConfigFieldKind.ReadOnlyText },
+                                new ConfigFormField { Label = "固件版本", FieldKey = "device.version", Kind = ConfigFieldKind.ReadOnlyText },
+                                new ConfigFormField { Label = "UTC 时间", FieldKey = "device.utc", Kind = ConfigFieldKind.ReadOnlyText, DisplayFormat = ConfigDisplayFormat.UtcTimestamp },
+                                new ConfigFormField { Label = "运行时长", FieldKey = "device.uptime", Kind = ConfigFieldKind.ReadOnlyText, DisplayFormat = ConfigDisplayFormat.DurationSeconds }
+                            ]
+                        },
+                        new ConfigFormSection
+                        {
+                            Title = "上传间隔配置（示例读写卡）",
+                            Layout = ConfigSectionLayout.Form,
+                            Columns = 1,
+                            ReadAction = new ConfigActionSpec
+                            {
+                                Label = "READ",
+                                Steps = [new ConfigActionStep { Payload = "AT+CFG?", IsHex = false, AppendCrLf = true }]
+                            },
+                            WriteAction = new ConfigActionSpec
+                            {
+                                Label = "WRITE",
+                                Steps = [new ConfigActionStep { Payload = "AT+CFG", IsHex = false, AppendCrLf = true }]
+                            },
+                            Fields =
+                            [
+                                new ConfigFormField
+                                {
+                                    Label = "心跳间隔 (secs)",
+                                    FieldKey = "upload.hb_interval",
+                                    Kind = ConfigFieldKind.Slider,
+                                    Min = 10,
+                                    Max = 3600,
+                                    Step = 10,
+                                    DefaultValue = "180",
+                                    ShowDurationHint = true
+                                }
+                            ]
+                        }
+                    ]
+                }
             },
             _ => new WidgetConfig { Type = type }
         };
