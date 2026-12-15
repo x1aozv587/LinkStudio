@@ -264,6 +264,14 @@
                                            @oninput="e => MutateDoubleAsync(node, (n, v) => n.Scale = v, e)" />
                                 </label>
                                 <label class="ls-proto-field">
+                                    <span>偏移量 (Offset: Y=X×Scale+Offset)</span>
+                                    <input class="ls-input ls-sm-input ls-mono"
+                                           type="number"
+                                           step="any"
+                                           value="@node.Offset"
+                                           @oninput="e => MutateDoubleAsync(node, (n, v) => n.Offset = v, e)" />
+                                </label>
+                                <label class="ls-proto-field">
                                     <span>单位</span>
                                     <input class="ls-input ls-sm-input"
                                            type="text"
@@ -1657,14 +1665,14 @@
         "- 顶层结构：{ \"format\": \"LinkStudio.Protocol\", \"schemaVersion\": 1, \"name\": \"协议名\", \"rules\": [ { \"name\": \"规则名\", \"enabled\": true, \"kind\": \"BinaryFrame\", \"binaryNodes\": [ ... ] } ] }\n" +
         "- 每个 BinaryNode 支持的 kind：\n" +
         "  1. \"Const\": { \"key\": \"sync\", \"name\": \"帧头\", \"kind\": \"Const\", \"constHex\": \"55\" }\n" +
-        "  2. \"Scalar\": { \"key\": \"sn\", \"name\": \"滚码\", \"kind\": \"Scalar\", \"scalarType\": \"UInt8|Int8|UInt16|Int16|UInt32|Int32|Float32|Float64\", \"isBigEndian\": false, \"scale\": 1, \"unit\": \"\", \"enumMap\": { \"1\": \"OK\" } }\n" +
+        "  2. \"Scalar\": { \"key\": \"sn\", \"name\": \"滚码\", \"kind\": \"Scalar\", \"scalarType\": \"UInt8|Int8|UInt16|Int16|UInt32|Int32|Float32|Float64\", \"isBigEndian\": false, \"scale\": 1, \"offset\": 0, \"unit\": \"\", \"enumMap\": { \"1\": \"OK\" } }\n" +
         "  3. \"BitGroup\": { \"key\": \"perm\", \"name\": \"权限\", \"kind\": \"BitGroup\", \"byteSize\": 1, \"isBigEndian\": false, \"bits\": [ { \"key\": \"perm.enc\", \"name\": \"加密\", \"bitOffset\": 0, \"bitLength\": 1 } ] }\n" +
         "  4. \"Length\": { \"key\": \"len\", \"name\": \"长度\", \"kind\": \"Length\", \"scalarType\": \"UInt16\", \"isBigEndian\": false, \"targetNodeKey\": \"payload\", \"lengthAdjustment\": 0 }\n" +
         "  5. \"Bytes\": { \"key\": \"text\", \"name\": \"文本\", \"kind\": \"Bytes\", \"isUtf8\": true, \"fixedLength\": 0, \"lengthRefKey\": \"len\", \"readToEnd\": false }\n" +
         "  6. \"Struct\": { \"key\": \"payload\", \"name\": \"载荷\", \"kind\": \"Struct\", \"lengthRefKey\": \"len\", \"children\": [ ... ] }\n" +
         "  7. \"Switch\": { \"key\": \"body\", \"name\": \"命令分支\", \"kind\": \"Switch\", \"discriminatorKey\": \"cmd\", \"cases\": [ { \"matchValue\": \"0x01\", \"name\": \"状态\", \"children\": [ ... ] } ] }\n" +
         "  8. \"Repeat\": { \"key\": \"tlv\", \"name\": \"TLV列表\", \"kind\": \"Repeat\", \"indexRepeatKeys\": true, \"children\": [ ... ] }\n" +
-        "  9. \"Checksum\": { \"key\": \"crc\", \"name\": \"CRC16\", \"kind\": \"Checksum\", \"checksumKind\": \"None|Sum8|Xor8|Crc16Modbus|Crc16Ccitt|Crc8|Crc8Maxim|Crc16Xmodem|Crc16Kermit|Sum16\", \"isBigEndian\": false }\n\n" +
+        "  9. \"Checksum\": { \"key\": \"crc\", \"name\": \"CRC16\", \"kind\": \"Checksum\", \"checksumKind\": \"None|Sum8|Xor8|Crc16Modbus|Crc16Ccitt|Crc8|Crc8Maxim|Crc16Xmodem|Crc16Kermit|Sum16|UbxFletcher16|Crc32\", \"isBigEndian\": false }\n\n" +
         "下面是我要转换的协议文档：\n";
 
     public async ValueTask DisposeAsync()
