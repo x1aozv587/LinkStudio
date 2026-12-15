@@ -49,7 +49,9 @@ namespace LinkStudio.Core.Protocols.Custom
         Crc8Maxim = 6,
         Crc16Xmodem = 7,
         Crc16Kermit = 8,
-        Sum16 = 9
+        Sum16 = 9,
+        UbxFletcher16 = 10,
+        Crc32 = 11
     }
 
     public enum BinaryFieldType

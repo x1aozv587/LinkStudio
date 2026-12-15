@@ -79,6 +79,35 @@ namespace LinkStudio.Core.Protocols.Custom
             return true;
         }
 
+        public static bool TryReadUnsignedUInt32(ReadOnlySpan<byte> data, int offset, int size, bool isBigEndian, out uint value)
+        {
+            value = 0;
+            if (offset < 0 || size <= 0 || offset + size > data.Length)
+            {
+                return false;
+            }
+
+            var slice = data.Slice(offset, size);
+            switch (size)
+            {
+                case 1:
+                    value = slice[0];
+                    return true;
+                case 2:
+                    value = isBigEndian
+                        ? BinaryPrimitives.ReadUInt16BigEndian(slice)
+                        : BinaryPrimitives.ReadUInt16LittleEndian(slice);
+                    return true;
+                case 4:
+                    value = isBigEndian
+                        ? BinaryPrimitives.ReadUInt32BigEndian(slice)
+                        : BinaryPrimitives.ReadUInt32LittleEndian(slice);
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
         public static bool ValidateChecksum(CustomProtocolRule rule, ReadOnlySpan<byte> frame)
         {
             var checksumSize = BinaryChecksum.GetSize(rule.ChecksumKind);
@@ -88,12 +117,12 @@ namespace LinkStudio.Core.Protocols.Custom
             }
 
             var checksumOffset = rule.ChecksumAtEnd ? frame.Length - checksumSize : rule.ChecksumOffset;
-            if (!TryReadUnsigned(frame, checksumOffset, checksumSize, rule.ChecksumIsBigEndian, out var expected))
+            if (!TryReadUnsignedUInt32(frame, checksumOffset, checksumSize, rule.ChecksumIsBigEndian, out var expected))
             {
                 return false;
             }
 
-            ushort actual;
+            uint actual;
             if (rule.ChecksumStartOffset.HasValue || rule.ChecksumEndOffset.HasValue)
             {
                 var start = Math.Clamp(rule.ChecksumStartOffset ?? 0, 0, frame.Length);
@@ -105,11 +134,11 @@ namespace LinkStudio.Core.Protocols.Custom
                 var relSkip = checksumOffset >= start && checksumOffset + checksumSize <= end
                     ? checksumOffset - start
                     : -1;
-                actual = BinaryChecksum.Compute(slice, rule.ChecksumKind, relSkip, relSkip >= 0 ? checksumSize : 0);
+                actual = BinaryChecksum.ComputeUInt32(slice, rule.ChecksumKind, relSkip, relSkip >= 0 ? checksumSize : 0);
             }
             else
             {
-                actual = BinaryChecksum.Compute(frame, rule.ChecksumKind, checksumOffset, checksumSize);
+                actual = BinaryChecksum.ComputeUInt32(frame, rule.ChecksumKind, checksumOffset, checksumSize);
             }
 
             return actual == expected;
@@ -601,6 +630,8 @@ namespace LinkStudio.Core.Protocols.Custom
                     : CustomBinaryProtocolEngine.ParseSyncHeader(r.SyncHeaderHex).Length > 0)
                 .ToArray();
 
+            ParsedFrame? firstChecksumError = null;
+
             for (var i = 0; i < ordered.Length; i++)
             {
                 var rule = ordered[i];
@@ -612,8 +643,14 @@ namespace LinkStudio.Core.Protocols.Custom
                         continue;
                     }
 
+                    // 实时整帧匹配要求规则完整消耗当前帧，避免短规则误吃同帧头长帧的前半段。
+                    if (treeResult.ConsumedBytes != span.Length)
+                    {
+                        continue;
+                    }
+
                     var treeRawHex = BitConverter.ToString(span.ToArray()).Replace("-", " ", StringComparison.Ordinal);
-                    parsed = new ParsedFrame(
+                    var treeFrame = new ParsedFrame(
                         ProtocolName: string.IsNullOrWhiteSpace(rule.Name) ? "CustomBinary" : rule.Name,
                         FrameType: treeResult.Success ? rule.Name : "CRC_ERR",
                         TimestampMs: frame.TimestampMs,
@@ -622,6 +659,14 @@ namespace LinkStudio.Core.Protocols.Custom
                         IsValid: treeResult.Success,
                         ErrorMessage: treeResult.ErrorMessage,
                         Fields: treeResult.Fields);
+
+                    if (!treeResult.Success)
+                    {
+                        firstChecksumError ??= treeFrame;
+                        continue;
+                    }
+
+                    parsed = treeFrame;
                     return true;
                 }
 
@@ -646,7 +691,7 @@ namespace LinkStudio.Core.Protocols.Custom
                 var rawHex = BitConverter.ToString(span.ToArray()).Replace("-", " ", StringComparison.Ordinal);
                 if (!CustomBinaryProtocolEngine.ValidateChecksum(rule, span))
                 {
-                    parsed = new ParsedFrame(
+                    firstChecksumError ??= new ParsedFrame(
                         ProtocolName: rule.Name,
                         FrameType: "CRC_ERR",
                         TimestampMs: frame.TimestampMs,
@@ -655,7 +700,7 @@ namespace LinkStudio.Core.Protocols.Custom
                         IsValid: false,
                         ErrorMessage: $"{rule.ChecksumKind} 校验失败",
                         Fields: []);
-                    return true;
+                    continue;
                 }
 
                 var payload = span.Slice(rule.PayloadOffset, payloadLen);
@@ -709,6 +754,12 @@ namespace LinkStudio.Core.Protocols.Custom
                     IsValid: true,
                     ErrorMessage: null,
                     Fields: fields);
+                return true;
+            }
+
+            if (firstChecksumError is not null)
+            {
+                parsed = firstChecksumError;
                 return true;
             }
 

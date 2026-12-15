@@ -77,7 +77,30 @@ namespace LinkStudio.Core.Protocols.Custom
             }
 
             var cursor = 0;
-            var lengthValues = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var lengthValues = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            if (!TryAdvanceFrameLength(nodes, buffer, ref cursor, lengthValues, out invalidHeader))
+            {
+                return false;
+            }
+
+            if (cursor <= 0 || cursor > MaxFrameBytes)
+            {
+                invalidHeader = true;
+                return false;
+            }
+
+            frameLength = cursor;
+            return true;
+        }
+
+        private static bool TryAdvanceFrameLength(
+            IReadOnlyList<BinaryNode> nodes,
+            ReadOnlySpan<byte> buffer,
+            ref int cursor,
+            Dictionary<string, long> lengthValues,
+            out bool invalidHeader)
+        {
+            invalidHeader = false;
 
             for (var i = 0; i < nodes.Count; i++)
             {
@@ -113,7 +136,9 @@ namespace LinkStudio.Core.Protocols.Custom
                         if (!string.IsNullOrWhiteSpace(node.Key) &&
                             TryReadScalarAsInt64(buffer.Slice(cursor, size), node.ScalarType, node.IsBigEndian, out var val))
                         {
-                            lengthValues[node.Key] = (int)Math.Clamp(val, 0, MaxFrameBytes);
+                            // 保留原始整数值，避免 Switch 判别字（如 0x8001）被帧长上限截断；
+                            // 仅在真正作为 LengthRefKey 或 RepeatCountRefKey 使用时再做范围校验。
+                            lengthValues[node.Key] = val;
                         }
 
                         cursor += size;
@@ -126,6 +151,25 @@ namespace LinkStudio.Core.Protocols.Custom
                         if (cursor + size > buffer.Length)
                         {
                             return false;
+                        }
+
+                        var raw = ReadUnsignedContainer(buffer.Slice(cursor, size), node.IsBigEndian);
+                        if (!string.IsNullOrWhiteSpace(node.Key))
+                        {
+                            lengthValues[node.Key] = (long)raw;
+                        }
+
+                        foreach (var bit in node.Bits)
+                        {
+                            if (string.IsNullOrWhiteSpace(bit.Key))
+                            {
+                                continue;
+                            }
+
+                            var bitOffset = Math.Clamp(bit.BitOffset, 0, size * 8 - 1);
+                            var bitLen = Math.Clamp(bit.BitLength, 1, size * 8 - bitOffset);
+                            var mask = bitLen >= 32 ? 0xFFFF_FFFFUL : (1UL << bitLen) - 1UL;
+                            lengthValues[bit.Key] = (long)((raw >> bitOffset) & mask);
                         }
 
                         cursor += size;
@@ -168,26 +212,99 @@ namespace LinkStudio.Core.Protocols.Custom
                         if (!string.IsNullOrWhiteSpace(node.LengthRefKey) &&
                             lengthValues.TryGetValue(node.LengthRefKey, out var refLen))
                         {
-                            if (refLen < 0 || cursor + refLen > MaxFrameBytes)
+                            if (refLen < 0 || refLen > MaxFrameBytes || cursor + refLen > MaxFrameBytes)
                             {
                                 invalidHeader = true;
                                 return false;
                             }
 
-                            cursor += refLen;
+                            cursor += (int)refLen;
                         }
                         else if (node.FixedLength > 0)
                         {
                             cursor += node.FixedLength;
                         }
-                        else if (node.Kind == BinaryNodeKind.Struct && TryComputeFixedSize(node.Children, out var fixedSub))
+                        else if (node.Kind == BinaryNodeKind.Struct && node.Children.Count > 0)
                         {
-                            cursor += fixedSub;
+                            if (TryComputeFixedSize(node.Children, out var fixedSub))
+                            {
+                                cursor += fixedSub;
+                            }
+                            else if (!TryAdvanceFrameLength(node.Children, buffer, ref cursor, lengthValues, out invalidHeader))
+                            {
+                                return false;
+                            }
                         }
                         else
                         {
-                            // 无界 ReadToEnd 顶层节点无法仅靠流式前瞻定长，按整包长度处理。
+                            // 无界 ReadToEnd 顶层节点无法仅靠流式前瞻定长。
                             return false;
+                        }
+
+                        break;
+                    }
+
+                    case BinaryNodeKind.Switch:
+                    {
+                        IReadOnlyList<BinaryNode>? branch = null;
+                        if (!string.IsNullOrWhiteSpace(node.DiscriminatorKey) &&
+                            lengthValues.TryGetValue(node.DiscriminatorKey, out var discVal))
+                        {
+                            foreach (var c in node.Cases)
+                            {
+                                if (TryParseMatchInt(c.MatchValue, out var matchNum) && matchNum == discVal)
+                                {
+                                    branch = c.Children;
+                                    break;
+                                }
+                            }
+                        }
+
+                        branch ??= node.DefaultChildren;
+                        if (branch.Count > 0 && !TryAdvanceFrameLength(branch, buffer, ref cursor, lengthValues, out invalidHeader))
+                        {
+                            return false;
+                        }
+
+                        break;
+                    }
+
+                    case BinaryNodeKind.Repeat:
+                    {
+                        int repeatCount;
+                        if (!string.IsNullOrWhiteSpace(node.RepeatCountRefKey) &&
+                            lengthValues.TryGetValue(node.RepeatCountRefKey, out var refCount))
+                        {
+                            if (refCount < 0 || refCount > 1024)
+                            {
+                                invalidHeader = true;
+                                return false;
+                            }
+
+                            repeatCount = (int)refCount;
+                        }
+                        else if (node.RepeatFixedCount > 0)
+                        {
+                            repeatCount = Math.Min(node.RepeatFixedCount, 1024);
+                        }
+                        else
+                        {
+                            // 顶层无界 Repeat（既无固定次数也无次数字段，且不在限长 Struct 内）无法唯一确定帧尾。
+                            return false;
+                        }
+
+                        for (var r = 0; r < repeatCount; r++)
+                        {
+                            if (!TryAdvanceFrameLength(node.Children, buffer, ref cursor, lengthValues, out invalidHeader))
+                            {
+                                return false;
+                            }
+
+                            if (cursor > MaxFrameBytes)
+                            {
+                                invalidHeader = true;
+                                return false;
+                            }
                         }
 
                         break;
@@ -198,13 +315,6 @@ namespace LinkStudio.Core.Protocols.Custom
                 }
             }
 
-            if (cursor <= 0 || cursor > MaxFrameBytes)
-            {
-                invalidHeader = true;
-                return false;
-            }
-
-            frameLength = cursor;
             return true;
         }
 
@@ -215,14 +325,15 @@ namespace LinkStudio.Core.Protocols.Custom
         {
             if (nodes.Count == 0)
             {
-                return new BinaryTreeDecodeResult(false, 0, false, [], [], "协议树为空。");
+                return new BinaryTreeDecodeResult(false, 0, true, [], [], "协议树为空。");
             }
 
             var ctx = new DecodeContext();
             var cursor = 0;
             if (!DecodeNodeList(nodes, frame, ref cursor, frame.Length, string.Empty, ctx, out var error))
             {
-                return new BinaryTreeDecodeResult(false, cursor, false, ctx.Fields, ctx.Spans, error);
+                // 尚未进入校验阶段（帧头/结构/长度不匹配），标记 ChecksumValid=true 以便多规则引擎继续尝试下一条规则。
+                return new BinaryTreeDecodeResult(false, cursor, true, ctx.Fields, ctx.Spans, error);
             }
 
             var checksumValid = true;
@@ -291,7 +402,7 @@ namespace LinkStudio.Core.Protocols.Custom
                 var (start, end) = ResolveChecksumBounds(bytes.Length, csNode, ctx.NodeRanges);
                 var slice = bytes.AsSpan(start, end - start);
                 var relSkip = offset >= start && offset + csSize <= end ? offset - start : -1;
-                var checksum = BinaryChecksum.Compute(slice, csNode.ChecksumKind, relSkip, relSkip >= 0 ? csSize : 0);
+                var checksum = BinaryChecksum.ComputeUInt32(slice, csNode.ChecksumKind, relSkip, relSkip >= 0 ? csSize : 0);
                 WriteUnsigned(bytes.AsSpan(offset, csSize), checksum, csNode.IsBigEndian);
             }
 
@@ -601,6 +712,12 @@ namespace LinkStudio.Core.Protocols.Custom
                             itemIdx++;
                         }
 
+                        if (targetCount > 0 && itemIdx < targetCount)
+                        {
+                            error = $"重复节点 '{displayName}' 期望 {targetCount} 项，但报文仅包含 {itemIdx} 项。";
+                            return false;
+                        }
+
                         RecordNodeRange(ctx.NodeRanges, node.Key, fullKey, nodeStart, cursor - nodeStart);
                         break;
                     }
@@ -666,6 +783,8 @@ namespace LinkStudio.Core.Protocols.Custom
                             var rawText = LookupFieldValue(fieldValues, bitFullKey, bit.Key, bit.DefaultValue);
                             if (string.IsNullOrWhiteSpace(rawText))
                             {
+                                // 未填值时容器默认写 0，同步登记 0 使后续 Switch/Repeat 与实际报文一致。
+                                RecordIntValue(ctx.WrittenIntValues, bit.Key, bitFullKey, 0);
                                 continue;
                             }
 
@@ -679,8 +798,9 @@ namespace LinkStudio.Core.Protocols.Custom
                             var bitOffset = Math.Clamp(bit.BitOffset, 0, size * 8 - 1);
                             var bitLen = Math.Clamp(bit.BitLength, 1, size * 8 - bitOffset);
                             var mask = bitLen >= 32 ? 0xFFFF_FFFFUL : (1UL << bitLen) - 1UL;
-                            container |= ((ulong)bitVal & mask) << bitOffset;
-                            RecordIntValue(ctx.WrittenIntValues, bit.Key, bitFullKey, bitVal);
+                            var maskedVal = (long)((ulong)bitVal & mask);
+                            container |= (ulong)maskedVal << bitOffset;
+                            RecordIntValue(ctx.WrittenIntValues, bit.Key, bitFullKey, maskedVal);
                         }
 
                         Span<byte> buf = stackalloc byte[4];
@@ -847,7 +967,12 @@ namespace LinkStudio.Core.Protocols.Custom
             if (!string.IsNullOrWhiteSpace(node.LengthRefKey) &&
                 ctx.IntValues.TryGetValue(node.LengthRefKey, out var refLen))
             {
-                return (int)Math.Clamp(refLen, 0, limit - cursor);
+                if (refLen < 0 || refLen > limit - cursor)
+                {
+                    return -1;
+                }
+
+                return (int)refLen;
             }
 
             if (node.FixedLength > 0)
@@ -920,15 +1045,16 @@ namespace LinkStudio.Core.Protocols.Custom
             int size,
             DecodeContext ctx)
         {
-            if (!CustomBinaryProtocolEngine.TryReadUnsigned(frame, offset, size, node.IsBigEndian, out var expected))
+            if (offset < 0 || size <= 0 || offset + size > frame.Length)
             {
                 return false;
             }
 
+            var expected = (uint)ReadUnsignedContainer(frame.Slice(offset, size), node.IsBigEndian);
             var (start, end) = ResolveChecksumBounds(frame.Length, node, ctx.NodeRanges);
             var slice = frame.Slice(start, end - start);
             var relSkip = offset >= start && offset + size <= end ? offset - start : -1;
-            var actual = BinaryChecksum.Compute(slice, node.ChecksumKind, relSkip, relSkip >= 0 ? size : 0);
+            var actual = BinaryChecksum.ComputeUInt32(slice, node.ChecksumKind, relSkip, relSkip >= 0 ? size : 0);
             return actual == expected;
         }
 
@@ -1142,8 +1268,9 @@ namespace LinkStudio.Core.Protocols.Custom
             }
 
             var scale = Math.Abs(node.Scale) < 1e-12 ? 1.0 : node.Scale;
-            var scaled = doubleVal * scale;
-            var display = Math.Abs(scale - 1.0) < 1e-12 && isInt
+            var hasTransform = Math.Abs(scale - 1.0) >= 1e-12 || Math.Abs(node.Offset) >= 1e-12;
+            var scaled = doubleVal * scale + node.Offset;
+            var display = !hasTransform && isInt
                 ? intVal.ToString(CultureInfo.InvariantCulture)
                 : scaled.ToString("G6", CultureInfo.InvariantCulture);
 
@@ -1175,7 +1302,7 @@ namespace LinkStudio.Core.Protocols.Custom
                     return false;
                 }
 
-                var unscaled = f / scale;
+                var unscaled = (f - node.Offset) / scale;
                 if (node.ScalarType == BinaryScalarType.Float32)
                 {
                     if (node.IsBigEndian) BinaryPrimitives.WriteSingleBigEndian(destination, (float)unscaled);
@@ -1191,10 +1318,11 @@ namespace LinkStudio.Core.Protocols.Custom
             }
 
             long rawInt;
-            if (Math.Abs(scale - 1.0) > 1e-12 &&
+            var hasTransform = Math.Abs(scale - 1.0) > 1e-12 || Math.Abs(node.Offset) > 1e-12;
+            if (hasTransform &&
                 double.TryParse(effective, NumberStyles.Float, CultureInfo.InvariantCulture, out var d))
             {
-                rawInt = (long)Math.Round(d / scale);
+                rawInt = (long)Math.Round((d - node.Offset) / scale);
             }
             else if (!TryParseInt64Flexible(effective, out rawInt))
             {
@@ -1202,34 +1330,41 @@ namespace LinkStudio.Core.Protocols.Custom
                 return false;
             }
 
-            intVal = rawInt;
             switch (node.ScalarType)
             {
                 case BinaryScalarType.UInt8:
-                    destination[0] = (byte)Math.Clamp(rawInt, 0, byte.MaxValue);
+                    var u8 = (byte)Math.Clamp(rawInt, 0, byte.MaxValue);
+                    destination[0] = u8;
+                    intVal = u8;
                     return true;
                 case BinaryScalarType.Int8:
-                    destination[0] = unchecked((byte)(sbyte)Math.Clamp(rawInt, sbyte.MinValue, sbyte.MaxValue));
+                    var i8 = (sbyte)Math.Clamp(rawInt, sbyte.MinValue, sbyte.MaxValue);
+                    destination[0] = unchecked((byte)i8);
+                    intVal = i8;
                     return true;
                 case BinaryScalarType.UInt16:
                     var u16 = (ushort)Math.Clamp(rawInt, 0, ushort.MaxValue);
                     if (node.IsBigEndian) BinaryPrimitives.WriteUInt16BigEndian(destination, u16);
                     else BinaryPrimitives.WriteUInt16LittleEndian(destination, u16);
+                    intVal = u16;
                     return true;
                 case BinaryScalarType.Int16:
                     var i16 = (short)Math.Clamp(rawInt, short.MinValue, short.MaxValue);
                     if (node.IsBigEndian) BinaryPrimitives.WriteInt16BigEndian(destination, i16);
                     else BinaryPrimitives.WriteInt16LittleEndian(destination, i16);
+                    intVal = i16;
                     return true;
                 case BinaryScalarType.UInt32:
                     var u32 = (uint)Math.Clamp(rawInt, 0, uint.MaxValue);
                     if (node.IsBigEndian) BinaryPrimitives.WriteUInt32BigEndian(destination, u32);
                     else BinaryPrimitives.WriteUInt32LittleEndian(destination, u32);
+                    intVal = u32;
                     return true;
                 case BinaryScalarType.Int32:
                     var i32 = (int)Math.Clamp(rawInt, int.MinValue, int.MaxValue);
                     if (node.IsBigEndian) BinaryPrimitives.WriteInt32BigEndian(destination, i32);
                     else BinaryPrimitives.WriteInt32LittleEndian(destination, i32);
+                    intVal = i32;
                     return true;
                 default:
                     return false;
@@ -1262,7 +1397,7 @@ namespace LinkStudio.Core.Protocols.Custom
             }
         }
 
-        private static void WriteUnsigned(Span<byte> dest, ushort val, bool isBigEndian) =>
+        private static void WriteUnsigned(Span<byte> dest, uint val, bool isBigEndian) =>
             WriteUnsignedContainer(dest, val, isBigEndian);
 
         private static int ClampBitGroupSize(int byteSize) => byteSize switch

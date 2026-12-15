@@ -15,11 +15,19 @@ namespace LinkStudio.Core.Protocols.Custom
             or BinaryChecksumKind.Crc16Ccitt
             or BinaryChecksumKind.Crc16Xmodem
             or BinaryChecksumKind.Crc16Kermit
-            or BinaryChecksumKind.Sum16 => 2,
+            or BinaryChecksumKind.Sum16
+            or BinaryChecksumKind.UbxFletcher16 => 2,
+            BinaryChecksumKind.Crc32 => 4,
             _ => 0
         };
 
         public static ushort Compute(
+            ReadOnlySpan<byte> frame,
+            BinaryChecksumKind kind,
+            int skipOffset = -1,
+            int skipLength = 0) => unchecked((ushort)ComputeUInt32(frame, kind, skipOffset, skipLength));
+
+        public static uint ComputeUInt32(
             ReadOnlySpan<byte> frame,
             BinaryChecksumKind kind,
             int skipOffset = -1,
@@ -34,6 +42,8 @@ namespace LinkStudio.Core.Protocols.Custom
                 BinaryChecksumKind.Crc16Ccitt => ComputeCrc16Ccitt(frame, skipOffset, skipLength),
                 BinaryChecksumKind.Crc16Xmodem => ComputeCrc16Xmodem(frame, skipOffset, skipLength),
                 BinaryChecksumKind.Crc16Kermit => ComputeCrc16Kermit(frame, skipOffset, skipLength),
+                BinaryChecksumKind.UbxFletcher16 => ComputeUbxFletcher16(frame, skipOffset, skipLength),
+                BinaryChecksumKind.Crc32 => ComputeCrc32(frame, skipOffset, skipLength),
                 _ => 0
             };
 
@@ -218,6 +228,53 @@ namespace LinkStudio.Core.Protocols.Custom
             }
 
             return crc;
+        }
+
+        /// <summary>
+        /// u-blox UBX 8-bit Fletcher 双累加校验（CK_A, CK_B）。
+        /// 按小端（默认）写入报文时字节序即为 [CK_A, CK_B]，与 UBX 规范完全一致。
+        /// </summary>
+        public static ushort ComputeUbxFletcher16(ReadOnlySpan<byte> data, int skipOffset = -1, int skipLength = 0)
+        {
+            byte ckA = 0;
+            byte ckB = 0;
+            for (var i = 0; i < data.Length; i++)
+            {
+                if (ShouldSkip(i, skipOffset, skipLength))
+                {
+                    continue;
+                }
+
+                ckA = unchecked((byte)(ckA + data[i]));
+                ckB = unchecked((byte)(ckB + ckA));
+            }
+
+            return (ushort)((ckB << 8) | ckA);
+        }
+
+        /// <summary>
+        /// 标准 IEEE 802.3 CRC-32（多项式 0xEDB88320，初值 0xFFFFFFFF，结果异或 0xFFFFFFFF）。
+        /// </summary>
+        public static uint ComputeCrc32(ReadOnlySpan<byte> data, int skipOffset = -1, int skipLength = 0)
+        {
+            uint crc = 0xFFFF_FFFF;
+            for (var i = 0; i < data.Length; i++)
+            {
+                if (ShouldSkip(i, skipOffset, skipLength))
+                {
+                    continue;
+                }
+
+                crc ^= data[i];
+                for (var bit = 0; bit < 8; bit++)
+                {
+                    crc = (crc & 1U) != 0
+                        ? (crc >> 1) ^ 0xEDB8_8320U
+                        : crc >> 1;
+                }
+            }
+
+            return crc ^ 0xFFFF_FFFF;
         }
     }
 }
