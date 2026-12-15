@@ -143,6 +143,33 @@ namespace LinkStudio.Core.Tests
             Assert.Equal(new[] { "[RX] line-1", "[RX] line-2", "[RX] line-3" }, lines);
         }
 
+        [Fact]
+        public void FormatTextLine_IncludesDateWhenShowDateInTimestampEnabled()
+        {
+            var ts = new DateTimeOffset(2026, 12, 15, 9, 30, 45, 123, TimeSpan.Zero);
+            var localExpectedWithDate = ts.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff");
+            var localExpectedTimeOnly = ts.ToLocalTime().ToString("HH:mm:ss.fff");
+            var packet = new RawDataPacket(
+                ChannelId: "serial-com3",
+                ChannelKind: ChannelKind.Serial,
+                Direction: PacketDirection.Rx,
+                TimestampMs: ts.ToUnixTimeMilliseconds(),
+                SeqNo: 1,
+                Payload: Encoding.UTF8.GetBytes("hello"));
+
+            var withDate = SerialLogRecorder.FormatTextLine(
+                packet,
+                new SerialLogOptions(false, ShowTimestamp: true, ShowDirection: false, ShowPayload: true, FormatPayloadAsHex: false, ShowDateInTimestamp: true));
+            var timeOnly = SerialLogRecorder.FormatTextLine(
+                packet,
+                new SerialLogOptions(false, ShowTimestamp: true, ShowDirection: false, ShowPayload: true, FormatPayloadAsHex: false, ShowDateInTimestamp: false));
+
+            Assert.Equal($"[{localExpectedWithDate}] hello", withDate);
+            Assert.Equal($"[{localExpectedTimeOnly}] hello", timeOnly);
+            Assert.False(LinkStudio.Core.Models.AppsSettings.CreateDefault().Receive.ShowDirection);
+            Assert.False(LinkStudio.Core.Models.AppsSettings.CreateDefault().Receive.ShowDateInTimestamp);
+        }
+
         public void Dispose()
         {
             if (Directory.Exists(_tempDir))

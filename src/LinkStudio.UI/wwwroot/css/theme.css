@@ -6093,3 +6093,9 @@ input[type="number"] {
     color: #111827;
     box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.45);
 }
+
+.ls-drawer-subrow {
+    margin-left: 12px;
+    padding-left: 12px;
+    border-left: 2px solid var(--ls-border);
+}

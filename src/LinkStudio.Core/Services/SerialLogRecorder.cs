@@ -29,7 +29,8 @@ namespace LinkStudio.Core.Services
         bool ShowPayload,
         bool FormatPayloadAsHex,
         IReadOnlyList<ISerialLogColumn>? ExtraColumns = null,
-        bool SplitByNewLine = false);
+        bool SplitByNewLine = false,
+        bool ShowDateInTimestamp = false);
 
     /// <summary>
     /// 串口收发数据日志记录器（RawDataBus 的独立订阅者）。
@@ -145,9 +146,10 @@ namespace LinkStudio.Core.Services
 
             if (options.ShowTimestamp)
             {
+                var format = options.ShowDateInTimestamp ? "yyyy-MM-dd HH:mm:ss.fff" : "HH:mm:ss.fff";
                 var time = DateTimeOffset.FromUnixTimeMilliseconds(packet.TimestampMs)
                     .ToLocalTime()
-                    .ToString("HH:mm:ss.fff");
+                    .ToString(format);
                 columns.Add($"[{time}]");
             }
 
