@@ -1,7 +1,9 @@
 @typeparam TValue
+@implements IAsyncDisposable
 
 <div class="ls-select-box @CssClass @(Disabled ? "is-disabled" : string.Empty)">
     <button type="button"
+            @ref="_triggerRef"
             class="ls-select-trigger @(IsMono ? "ls-mono" : string.Empty) @(_isOpen ? "is-open" : string.Empty)"
             aria-haspopup="listbox"
             aria-expanded="@_isOpen"
@@ -17,7 +19,10 @@
     @if (_isOpen && !Disabled)
     {
         <div class="ls-menu-backdrop" @onclick="Close"></div>
-        <div class="ls-combobox-menu ls-select-menu @(OpenUpward ? "is-upward" : string.Empty) @(IsMono ? "ls-mono" : string.Empty)" role="listbox" aria-label="@AriaLabel">
+        <div @ref="_menuRef"
+             class="ls-combobox-menu ls-select-menu @(OpenUpward ? "is-upward" : string.Empty) @(IsMono ? "ls-mono" : string.Empty)"
+             role="listbox"
+             aria-label="@AriaLabel">
             @if (Options.Count == 0)
             {
                 <div class="ls-select-empty">@EmptyText</div>
@@ -71,10 +76,38 @@
     [Parameter]
     public string EmptyText { get; set; } = "暂无选项";
 
+    [Inject]
+    private IJSRuntime JS { get; set; } = default!;
+
     [Parameter]
     public bool OpenUpward { get; set; }
 
+    /// <summary>启用视口顶层 fixed 定位，避免在 overflow 滚动表格或卡片内被裁切（默认关闭，不影响其他页面）。</summary>
+    [Parameter]
+    public bool UseFixedMenu { get; set; }
+
+    private ElementReference _triggerRef;
+    private ElementReference _menuRef;
+    private IJSObjectReference? _jsModule;
     private bool _isOpen;
+    private bool _needsPosition;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (UseFixedMenu && _isOpen && _needsPosition)
+        {
+            _needsPosition = false;
+            try
+            {
+                _jsModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/LinkStudio.UI/js/workbench.js");
+                await _jsModule.InvokeVoidAsync("positionFixedSelectMenu", _triggerRef, _menuRef, OpenUpward);
+            }
+            catch
+            {
+                // 忽略断开异常。
+            }
+        }
+    }
 
     private string CurrentLabel
     {
@@ -97,6 +130,10 @@
         if (!Disabled)
         {
             _isOpen = !_isOpen;
+            if (_isOpen && UseFixedMenu)
+            {
+                _needsPosition = true;
+            }
         }
     }
 
@@ -109,6 +146,21 @@
         {
             Value = nextValue;
             await ValueChanged.InvokeAsync(nextValue);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_jsModule is not null)
+        {
+            try
+            {
+                await _jsModule.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+                // 忽略断开异常。
+            }
         }
     }
 }

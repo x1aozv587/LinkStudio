@@ -486,6 +486,7 @@
                                     Options="selectOptions"
                                     Value="@currentVal"
                                     ValueChanged="v => SetFieldValue(sec, stateKey, v)"
+                                    UseFixedMenu="true"
                                     CssClass="ls-cf-select"
                                     AriaLabel="@field.Label" />
                         break;
@@ -556,6 +557,7 @@
                         Options="ResolveSelectOptions(field)"
                         Value="@currentVal"
                         ValueChanged="v => SetFieldValue(sec, stateKey, v)"
+                        UseFixedMenu="true"
                         CssClass="ls-cf-select ls-cf-table-select"
                         AriaLabel="@field.Label" />
         }
