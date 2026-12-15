@@ -1359,3 +1359,37 @@ export function scrollBinaryTreeItemIntoView(root, selector) {
         target.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
 }
+
+export function positionFixedSelectMenu(triggerEl, menuEl, preferUpward) {
+    if (!(triggerEl instanceof Element) || !(menuEl instanceof HTMLElement)) {
+        return;
+    }
+
+    const rect = triggerEl.getBoundingClientRect();
+    const pad = 10;
+    const spaceBelow = window.innerHeight - rect.bottom - pad;
+    const spaceAbove = rect.top - pad;
+    const openUp = Boolean(preferUpward) || (spaceBelow < 180 && spaceAbove > spaceBelow);
+
+    const minW = Math.max(rect.width, 160);
+    menuEl.style.position = "fixed";
+    menuEl.style.zIndex = "9999";
+    menuEl.style.minWidth = `${Math.round(minW)}px`;
+    menuEl.style.width = "max-content";
+    menuEl.style.maxWidth = `${Math.min(420, window.innerWidth - 16)}px`;
+    menuEl.style.right = "auto";
+
+    const menuWidth = Math.min(Math.max(menuEl.offsetWidth || minW, minW), window.innerWidth - 16);
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8));
+    menuEl.style.left = `${Math.round(left)}px`;
+
+    if (openUp) {
+        menuEl.style.top = "auto";
+        menuEl.style.bottom = `${Math.round(window.innerHeight - rect.top + 4)}px`;
+        menuEl.style.maxHeight = `${Math.max(120, Math.min(300, Math.floor(spaceAbove)))}px`;
+    } else {
+        menuEl.style.bottom = "auto";
+        menuEl.style.top = `${Math.round(rect.bottom + 4)}px`;
+        menuEl.style.maxHeight = `${Math.max(120, Math.min(300, Math.floor(spaceBelow)))}px`;
+    }
+}
