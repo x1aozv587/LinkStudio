@@ -6825,6 +6825,14 @@ input[type="number"] {
     font-size: 12.5px;
 }
 
+.ls-bt-inspector .ls-proto-field > textarea.ls-bt-enum-area {
+    height: auto;
+    min-height: 110px;
+    padding: 8px 10px;
+    line-height: 1.48;
+    resize: vertical;
+}
+
 /* ===== 协议表单 / 设备参数配置面板（ConfigFormWidget & ConfigFormEditor） ===== */
 
 .ls-cf-widget {

@@ -288,12 +288,12 @@
                                            @oninput="e => MutateNodeAsync(node, n => n.DefaultValue = e.Value?.ToString())" />
                                 </label>
                                 <label class="ls-proto-field ls-bt-prop-span2">
-                                    <span>枚举映射（格式：0=关闭, 1=开启）</span>
-                                    <input class="ls-input ls-sm-input ls-mono"
-                                           type="text"
-                                           placeholder="0=OK, 1=WARN, 2=ERR"
-                                           value="@FormatEnumMap(node.EnumMap)"
-                                           @onchange="e => MutateNodeAsync(node, n => n.EnumMap = ParseEnumMap(e.Value?.ToString()))" />
+                                    <span>枚举映射（每行一条，格式：0=关闭，也兼容逗号分隔）</span>
+                                    <textarea class="ls-input ls-bt-enum-area ls-mono"
+                                              rows="5"
+                                              placeholder="0=OK&#10;1=WARN&#10;2=ERR"
+                                              value="@FormatEnumMap(node.EnumMap)"
+                                              @onchange="e => MutateNodeAsync(node, n => n.EnumMap = ParseEnumMap(e.Value?.ToString()))"></textarea>
                                 </label>
                                 break;
 
@@ -1637,7 +1637,7 @@
     };
 
     private static string FormatEnumMap(Dictionary<string, string> map) =>
-        map.Count == 0 ? string.Empty : string.Join(", ", map.Select(kv => $"{kv.Key}={kv.Value}"));
+        map.Count == 0 ? string.Empty : string.Join("\n", map.Select(kv => $"{kv.Key}={kv.Value}"));
 
     private static Dictionary<string, string> ParseEnumMap(string? text)
     {
@@ -1647,7 +1647,12 @@
             return result;
         }
 
-        foreach (var pair in text.Split([',', ';', '，', '；'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        // 多行文本按换行拆分（保留枚举描述里自带的英文逗号）；单行文本兼容按逗号/分号拆分。
+        var entries = text.Contains('\n') || text.Contains('\r')
+            ? text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            : text.Split([',', ';', '，', '；'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        foreach (var pair in entries)
         {
             var eq = pair.IndexOf('=');
             if (eq > 0 && eq < pair.Length - 1)
