@@ -9,10 +9,6 @@
         MinWidth="520"
         MinHeight="360">
     <Grid>
-        <blazor:BlazorWebView HostPage="wwwroot\index.html" Services="{DynamicResource services}">
-            <blazor:BlazorWebView.RootComponents>
-                <blazor:RootComponent Selector="#app" ComponentType="{x:Type ui:FilterWindowRoot}" />
-            </blazor:BlazorWebView.RootComponents>
-        </blazor:BlazorWebView>
+        <blazor:BlazorWebView x:Name="FilterWebView" HostPage="wwwroot\index.html" Services="{DynamicResource services}" />
     </Grid>
 </Window>

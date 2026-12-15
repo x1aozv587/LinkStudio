@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using LinkStudio.UI.Services;
@@ -41,6 +42,34 @@ namespace LinkStudio.Desktop.Win.Services
 
                 return accepted ? dialog.FolderName : null;
             }).Task;
+        }
+
+        public bool OpenFolder(string folderPath)
+        {
+            if (string.IsNullOrWhiteSpace(folderPath))
+            {
+                return false;
+            }
+
+            try
+            {
+                var fullPath = Path.GetFullPath(folderPath);
+                if (!Directory.Exists(fullPath))
+                {
+                    Directory.CreateDirectory(fullPath);
+                }
+
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{fullPath}\"")
+                {
+                    UseShellExecute = true
+                });
+                return true;
+            }
+            catch (Exception error)
+            {
+                Serilog.Log.Warning(error, "打开文件夹 {FolderPath} 失败", folderPath);
+                return false;
+            }
         }
     }
 }

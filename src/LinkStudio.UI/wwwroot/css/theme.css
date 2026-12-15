@@ -6099,3 +6099,33 @@ input[type="number"] {
     padding-left: 12px;
     border-left: 2px solid var(--ls-border);
 }
+
+/* ===== 终端底部工具条（滚屏/搜索/多开/日志目录）与可拖动 Ctrl+F 浮动搜索框 ===== */
+
+.ls-status-right-tools {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.ls-pill-toggle-sm {
+    height: 24px;
+    padding: 0 9px;
+    font-size: 11.5px;
+    border-radius: 6px;
+}
+
+.ls-status-search-split {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.ls-status-new-search-btn {
+    width: 24px;
+    height: 24px;
+    font-size: 13px;
+    font-weight: 700;
+    border-radius: 6px;
+}
