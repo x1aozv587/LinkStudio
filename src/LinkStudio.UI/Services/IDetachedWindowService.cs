@@ -17,9 +17,13 @@ namespace LinkStudio.UI.Services
 
         bool IsWidgetDetached(string workspaceId, string widgetId);
 
+        bool IsProtocolWindowOpen(string workspaceId);
+
         void OpenOrActivateWorkspace(string workspaceId, string title);
 
         void OpenOrActivateWidget(string workspaceId, string widgetId, string title);
+
+        void OpenOrActivateProtocol(string workspaceId, string title);
 
         void UpdateWindowTitle(string workspaceId, string? widgetId, string title);
 

@@ -8,10 +8,10 @@
 
 @if (IsOpen)
 {
-    <div class="ls-drawer-backdrop is-open ls-fixed-backdrop"
+    <div class="@(IsStandaloneWindow ? "ls-proto-standalone-wrap" : "ls-drawer-backdrop is-open ls-fixed-backdrop")"
          @onpointerdown="OnBackdropPointerDown"
          @onclick="OnBackdropClickAsync">
-        <aside class="ls-drawer ls-drawer-wide ls-proto-drawer"
+        <aside class="@(IsStandaloneWindow ? "ls-proto-standalone-drawer" : "ls-drawer ls-drawer-wide ls-proto-drawer")"
                aria-label="画板协议规则配置"
                @onpointerdown="OnDrawerPointerDown"
                @onpointerdown:stopPropagation="true"
@@ -23,7 +23,10 @@
                     所有开启的规则同时并行解析（已启用 <strong>@EnabledRuleCount / @Rules.Count</strong> 条），关闭左侧开关即可单独停用。
                 </p>
             </div>
-            <button type="button" class="ls-icon-btn" aria-label="关闭" @onclick="OnClose">×</button>
+            @if (!IsStandaloneWindow)
+            {
+                <button type="button" class="ls-icon-btn" aria-label="关闭" @onclick="OnClose">×</button>
+            }
         </header>
 
         <div class="ls-proto-drawer-tabs" role="tablist" aria-label="协议配置与帮助切换">
@@ -709,6 +712,22 @@
                                 }
                                 else if (rule.Kind == CustomProtocolKind.BinaryFrame)
                                 {
+                                    @if (rule.BinaryNodes.Count > 0)
+                                    {
+                                        <BinaryTreeEditor Nodes="rule.BinaryNodes"
+                                                          OnNodesChanged="() => OnRulesChanged.InvokeAsync()" />
+                                    }
+                                    else
+                                    {
+                                        <div class="ls-bt-upgrade-banner">
+                                            <span>当前为旧版扁平二进制规则，可一键无损升级为「字节位图 + 树形大纲」2.0 视图（支持无限嵌套、TLV、HEX 双向高亮与 AI 生成提示词）。</span>
+                                            <button type="button"
+                                                    class="ls-btn-subtle is-accent"
+                                                    @onclick="() => UpgradeRuleToTreeAsync(rule)">
+                                                升级为协议 2.0 视图
+                                            </button>
+                                        </div>
+
                                     <div class="ls-proto-form-grid">
                                         <label class="ls-proto-field">
                                             <span>帧头 HEX（可选）</span>
@@ -822,6 +841,7 @@
                                                 </div>
                                             }
                                         </div>
+                                    }
                                     }
                                 }
 
@@ -948,6 +968,9 @@
     public bool IsOpen { get; set; }
 
     [Parameter]
+    public bool IsStandaloneWindow { get; set; }
+
+    [Parameter]
     public List<CustomProtocolRule> Rules { get; set; } = [];
 
     [Parameter]
@@ -1034,13 +1057,49 @@
             {
                 Name = "二进制帧协议",
                 Kind = CustomProtocolKind.BinaryFrame,
-                CommandRules = [new BinaryCommandRule { CommandId = 0x01, Name = "命令 01", Fields = [new BinaryFieldRule { Key = "f0", Offset = 0 }] }]
+                BinaryNodes =
+                [
+                    new BinaryNode { Key = "sync", Name = "帧头", Kind = BinaryNodeKind.Const, ConstHex = "55" },
+                    new BinaryNode
+                    {
+                        Key = "perm",
+                        Name = "权限",
+                        Kind = BinaryNodeKind.BitGroup,
+                        ByteSize = 1,
+                        Bits =
+                        [
+                            new BinaryBitSlice { Key = "perm.enc", Name = "加密", BitOffset = 0, BitLength = 1 },
+                            new BinaryBitSlice { Key = "perm.ack", Name = "ACK", BitOffset = 1, BitLength = 1 }
+                        ]
+                    },
+                    new BinaryNode { Key = "len", Name = "长度", Kind = BinaryNodeKind.Length, ScalarType = BinaryScalarType.UInt16, TargetNodeKey = "payload" },
+                    new BinaryNode { Key = "sn", Name = "滚码", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt16 },
+                    new BinaryNode { Key = "cmd", Name = "命令", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt8, DefaultValue = "1" },
+                    new BinaryNode
+                    {
+                        Key = "payload",
+                        Name = "载荷",
+                        Kind = BinaryNodeKind.Struct,
+                        LengthRefKey = "len",
+                        Children =
+                        [
+                            new BinaryNode { Key = "val0", Name = "数据0", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt16, DefaultValue = "100" }
+                        ]
+                    },
+                    new BinaryNode { Key = "crc", Name = "CRC16", Kind = BinaryNodeKind.Checksum, ChecksumKind = BinaryChecksumKind.Crc16Modbus }
+                ]
             }
         };
 
         Rules.Add(rule);
         _expandedRuleId = rule.Id;
         await OnRulesChanged.InvokeAsync();
+    }
+
+    private Task UpgradeRuleToTreeAsync(CustomProtocolRule rule)
+    {
+        rule.BinaryNodes = BinaryTreeMigration.ToTreeNodes(rule);
+        return OnRulesChanged.InvokeAsync();
     }
 
     private async Task AddLoraExampleAsync()

@@ -101,9 +101,13 @@ internal sealed class UnsupportedDetachedWindowService : IDetachedWindowService
 
     public bool IsWidgetDetached(string workspaceId, string widgetId) => false;
 
+    public bool IsProtocolWindowOpen(string workspaceId) => false;
+
     public void OpenOrActivateWorkspace(string workspaceId, string title) { }
 
     public void OpenOrActivateWidget(string workspaceId, string widgetId, string title) { }
+
+    public void OpenOrActivateProtocol(string workspaceId, string title) { }
 
     public void UpdateWindowTitle(string workspaceId, string? widgetId, string title) { }
 
