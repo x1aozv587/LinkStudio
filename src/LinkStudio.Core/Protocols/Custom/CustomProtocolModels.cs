@@ -222,6 +222,11 @@ namespace LinkStudio.Core.Protocols.Custom
 
         public List<BinaryCommandRule> CommandRules { get; set; } = [];
 
+        /// <summary>
+        /// 二进制协议 2.0 树状节点定义（非空时优先使用对称树状编解码引擎，替代旧版扁平字段配置）。
+        /// </summary>
+        public List<BinaryNode> BinaryNodes { get; set; } = [];
+
         // ---- JsonObject 配置 ----
         public string JsonRootPath { get; set; } = string.Empty;
 
