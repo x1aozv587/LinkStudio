@@ -105,6 +105,9 @@ namespace LinkStudio.Core.Protocols.Custom
 
         public double Scale { get; set; } = 1.0;
 
+        /// <summary>线性换算偏移量：显示值 = 原始值 × Scale + Offset。</summary>
+        public double Offset { get; set; }
+
         public string? Unit { get; set; }
 
         public string? DefaultValue { get; set; }

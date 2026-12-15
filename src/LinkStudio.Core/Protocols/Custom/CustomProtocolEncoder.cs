@@ -120,7 +120,7 @@ namespace LinkStudio.Core.Protocols.Custom
                     return Fail($"校验和偏移 {checksumOffset} 越界。");
                 }
 
-                ushort checksumValue;
+                uint checksumValue;
                 if (rule.ChecksumStartOffset.HasValue || rule.ChecksumEndOffset.HasValue)
                 {
                     var start = Math.Clamp(rule.ChecksumStartOffset ?? 0, 0, frame.Length);
@@ -132,11 +132,11 @@ namespace LinkStudio.Core.Protocols.Custom
                     var relSkip = checksumOffset >= start && checksumOffset + checksumSize <= end
                         ? checksumOffset - start
                         : -1;
-                    checksumValue = BinaryChecksum.Compute(slice, rule.ChecksumKind, relSkip, relSkip >= 0 ? checksumSize : 0);
+                    checksumValue = BinaryChecksum.ComputeUInt32(slice, rule.ChecksumKind, relSkip, relSkip >= 0 ? checksumSize : 0);
                 }
                 else
                 {
-                    checksumValue = BinaryChecksum.Compute(frame, rule.ChecksumKind, checksumOffset, checksumSize);
+                    checksumValue = BinaryChecksum.ComputeUInt32(frame, rule.ChecksumKind, checksumOffset, checksumSize);
                 }
 
                 if (!TryWriteUnsigned(frame, checksumOffset, checksumSize, rule.ChecksumIsBigEndian, checksumValue))

@@ -340,5 +340,422 @@ namespace LinkStudio.Core.Tests
             Assert.True(treeEnc.Success, treeEnc.ErrorMessage);
             Assert.Equal(legacyEnc.Bytes, treeEnc.Bytes);
         }
+
+        [Fact]
+        public void MultipleTreeRulesEnabledSimultaneously_DoNotFalseMatchEarlierRuleAsCrcErr()
+        {
+            var modbusRule = new CustomProtocolRule
+            {
+                Name = "Modbus03",
+                Enabled = true,
+                Kind = CustomProtocolKind.BinaryFrame,
+                BinaryNodes =
+                [
+                    new BinaryNode { Key = "hdr", Kind = BinaryNodeKind.Const, ConstHex = "01 03" },
+                    new BinaryNode { Key = "len", Kind = BinaryNodeKind.Length, ScalarType = BinaryScalarType.UInt8, TargetNodeKey = "data" },
+                    new BinaryNode { Key = "data", Kind = BinaryNodeKind.Bytes, LengthRefKey = "len" },
+                    new BinaryNode { Key = "crc", Kind = BinaryNodeKind.Checksum, ChecksumKind = BinaryChecksumKind.Crc16Modbus }
+                ]
+            };
+
+            var tfminiRule = new CustomProtocolRule
+            {
+                Name = "TFmini",
+                Enabled = true,
+                Kind = CustomProtocolKind.BinaryFrame,
+                BinaryNodes =
+                [
+                    new BinaryNode { Key = "hdr", Kind = BinaryNodeKind.Const, ConstHex = "59 59" },
+                    new BinaryNode { Key = "dist", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt16 },
+                    new BinaryNode { Key = "strength", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt16 },
+                    new BinaryNode { Key = "temp", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt16, Scale = 0.125, Offset = -256.0, Unit = "℃" },
+                    new BinaryNode { Key = "sum", Kind = BinaryNodeKind.Checksum, ChecksumKind = BinaryChecksumKind.Sum8 }
+                ]
+            };
+
+            var tuyaRule = new CustomProtocolRule
+            {
+                Name = "Tuya",
+                Enabled = true,
+                Kind = CustomProtocolKind.BinaryFrame,
+                BinaryNodes =
+                [
+                    new BinaryNode { Key = "hdr", Kind = BinaryNodeKind.Const, ConstHex = "55 AA" },
+                    new BinaryNode { Key = "ver", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt8 },
+                    new BinaryNode { Key = "cmd", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt8 },
+                    new BinaryNode { Key = "len", Kind = BinaryNodeKind.Length, ScalarType = BinaryScalarType.UInt16, IsBigEndian = true, TargetNodeKey = "payload" },
+                    new BinaryNode { Key = "payload", Kind = BinaryNodeKind.Bytes, LengthRefKey = "len" },
+                    new BinaryNode { Key = "sum", Kind = BinaryNodeKind.Checksum, ChecksumKind = BinaryChecksumKind.Sum8 }
+                ]
+            };
+
+            var parser = new ConfigurableBinaryParser(() => [modbusRule, tfminiRule, tuyaRule]);
+
+            // TFmini 报文：59 59 64 00 C8 00 00 08 E6（dist=100, strength=200, tempRaw=2048 -> 2048*0.125-256 = 0℃）
+            var tfFrame = new RawFrame("ch1", PacketDirection.Rx, 1, new byte[] { 0x59, 0x59, 0x64, 0x00, 0xC8, 0x00, 0x00, 0x08, 0xE6 });
+            Assert.True(parser.TryParse(tfFrame, out var tfParsed));
+            Assert.NotNull(tfParsed);
+            Assert.True(tfParsed!.IsValid, tfParsed.ErrorMessage);
+            Assert.Equal("TFmini", tfParsed.ProtocolName);
+            Assert.Equal(100, tfParsed.Fields.First(f => f.Key == "dist").NumberValue!.Value, 3);
+            Assert.Equal(0.0, tfParsed.Fields.First(f => f.Key == "temp").NumberValue!.Value, 3);
+
+            // Tuya 报文：55 AA 00 00 00 00 FF
+            var tuyaFrame = new RawFrame("ch1", PacketDirection.Rx, 2, new byte[] { 0x55, 0xAA, 0x00, 0x00, 0x00, 0x00, 0xFF });
+            Assert.True(parser.TryParse(tuyaFrame, out var tuyaParsed));
+            Assert.NotNull(tuyaParsed);
+            Assert.True(tuyaParsed!.IsValid, tuyaParsed.ErrorMessage);
+            Assert.Equal("Tuya", tuyaParsed.ProtocolName);
+        }
+
+        [Fact]
+        public void TryDetermineFrameLength_SupportsTopLevelRepeatAndSwitch()
+        {
+            List<BinaryNode> repeatTree =
+            [
+                new BinaryNode { Key = "hdr", Kind = BinaryNodeKind.Const, ConstHex = "AA" },
+                new BinaryNode
+                {
+                    Key = "items",
+                    Kind = BinaryNodeKind.Repeat,
+                    RepeatFixedCount = 2,
+                    Children =
+                    [
+                        new BinaryNode { Key = "v", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt8 }
+                    ]
+                }
+            ];
+
+            Assert.True(BinaryTreeCodec.TryDetermineFrameLength(repeatTree, new byte[] { 0xAA, 0x01, 0x02 }, out var repeatLen, out var invalid));
+            Assert.False(invalid);
+            Assert.Equal(3, repeatLen);
+
+            // 声明 2 项但报文仅包含 1 项时，Decode 应严格判失败
+            var truncatedRepeat = BinaryTreeCodec.Decode(repeatTree, new byte[] { 0xAA, 0x01 });
+            Assert.False(truncatedRepeat.Success);
+            Assert.Contains("期望 2 项", truncatedRepeat.ErrorMessage);
+
+            List<BinaryNode> switchTree =
+            [
+                new BinaryNode { Key = "hdr", Kind = BinaryNodeKind.Const, ConstHex = "BB" },
+                new BinaryNode { Key = "cmd", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt8 },
+                new BinaryNode
+                {
+                    Key = "body",
+                    Kind = BinaryNodeKind.Switch,
+                    DiscriminatorKey = "cmd",
+                    Cases =
+                    [
+                        new BinarySwitchCase
+                        {
+                            MatchValue = "1",
+                            Children = [new BinaryNode { Key = "u16", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt16 }]
+                        },
+                        new BinarySwitchCase
+                        {
+                            MatchValue = "2",
+                            Children = [new BinaryNode { Key = "u32", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt32 }]
+                        }
+                    ]
+                }
+            ];
+
+            Assert.True(BinaryTreeCodec.TryDetermineFrameLength(switchTree, new byte[] { 0xBB, 0x01, 0x10, 0x20 }, out var swLen1, out _));
+            Assert.Equal(4, swLen1);
+            Assert.True(BinaryTreeCodec.TryDetermineFrameLength(switchTree, new byte[] { 0xBB, 0x02, 0x01, 0x02, 0x03, 0x04 }, out var swLen2, out _));
+            Assert.Equal(6, swLen2);
+        }
+
+        [Fact]
+        public void EncodeAndDecode_ScalarOffset_UbxFletcher16_AndCrc32_WorkSymmetrically()
+        {
+            // 1. Scalar Scale + Offset（Y = X * 0.125 - 256）
+            List<BinaryNode> offsetTree =
+            [
+                new BinaryNode { Key = "hdr", Kind = BinaryNodeKind.Const, ConstHex = "B5 62" },
+                new BinaryNode { Key = "temp", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt16, Scale = 0.125, Offset = -256.0, Unit = "℃" },
+                new BinaryNode
+                {
+                    Key = "ck",
+                    Kind = BinaryNodeKind.Checksum,
+                    ChecksumKind = BinaryChecksumKind.UbxFletcher16,
+                    ChecksumStartNodeKey = "temp",
+                    ChecksumEndNodeKey = "temp"
+                }
+            ];
+
+            var ubxEnc = BinaryTreeCodec.Encode(offsetTree, new Dictionary<string, string> { ["temp"] = "25.0" });
+            Assert.True(ubxEnc.Success, ubxEnc.ErrorMessage);
+            var ubxDec = BinaryTreeCodec.Decode(offsetTree, ubxEnc.Bytes);
+            Assert.True(ubxDec.Success, ubxDec.ErrorMessage);
+            Assert.Equal(25.0, ubxDec.Fields.First(f => f.Key == "temp").NumberValue!.Value, 3);
+
+            // 2. IEEE 802.3 CRC-32（4 字节校验）
+            List<BinaryNode> crc32Tree =
+            [
+                new BinaryNode { Key = "hdr", Kind = BinaryNodeKind.Const, ConstHex = "AA 55" },
+                new BinaryNode { Key = "val", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt32 },
+                new BinaryNode { Key = "crc32", Kind = BinaryNodeKind.Checksum, ChecksumKind = BinaryChecksumKind.Crc32 }
+            ];
+
+            var c32Enc = BinaryTreeCodec.Encode(crc32Tree, new Dictionary<string, string> { ["val"] = "305419896" });
+            Assert.True(c32Enc.Success, c32Enc.ErrorMessage);
+            Assert.Equal(10, c32Enc.Bytes.Length);
+            var c32Dec = BinaryTreeCodec.Decode(crc32Tree, c32Enc.Bytes);
+            Assert.True(c32Dec.Success, c32Dec.ErrorMessage);
+            Assert.Equal(305419896, c32Dec.Fields.First(f => f.Key == "val").NumberValue!.Value, 0);
+        }
+
+        [Fact]
+        public void Decode_RejectsTruncatedLengthRef_And_SwitchSupportsLargeCommandId_And_LegacyCrc32Works()
+        {
+            // 1. 残帧：TLV 声明 3 字节但仅剩 2 字节（AA 07 01 01 AB 02 03 CD EF）必须严格拒绝
+            List<BinaryNode> tlvTree =
+            [
+                new BinaryNode { Key = "hdr", Kind = BinaryNodeKind.Const, ConstHex = "AA" },
+                new BinaryNode { Key = "total", Kind = BinaryNodeKind.Length, ScalarType = BinaryScalarType.UInt8, TargetNodeKey = "payload" },
+                new BinaryNode
+                {
+                    Key = "payload",
+                    Kind = BinaryNodeKind.Struct,
+                    LengthRefKey = "total",
+                    Children =
+                    [
+                        new BinaryNode
+                        {
+                            Key = "items",
+                            Kind = BinaryNodeKind.Repeat,
+                            IndexRepeatKeys = true,
+                            Children =
+                            [
+                                new BinaryNode { Key = "t", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt8 },
+                                new BinaryNode { Key = "l", Kind = BinaryNodeKind.Length, ScalarType = BinaryScalarType.UInt8, TargetNodeKey = "v" },
+                                new BinaryNode { Key = "v", Kind = BinaryNodeKind.Bytes, LengthRefKey = "l" }
+                            ]
+                        }
+                    ]
+                }
+            ];
+
+            var truncatedInner = BinaryTreeCodec.Decode(tlvTree, new byte[] { 0xAA, 0x07, 0x01, 0x01, 0xAB, 0x02, 0x03, 0xCD, 0xEF });
+            Assert.False(truncatedInner.Success);
+
+            var truncatedOuter = BinaryTreeCodec.Decode(tlvTree, new byte[] { 0xAA, 0x07, 0x01, 0x01, 0xAB });
+            Assert.False(truncatedOuter.Success);
+
+            // 2. Switch 大命令字（0x8001 > MaxFrameBytes=4608）流式帧长计算与解码均正常
+            List<BinaryNode> largeCmdTree =
+            [
+                new BinaryNode { Key = "hdr", Kind = BinaryNodeKind.Const, ConstHex = "AA" },
+                new BinaryNode { Key = "cmd", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt16, IsBigEndian = false },
+                new BinaryNode
+                {
+                    Key = "body",
+                    Kind = BinaryNodeKind.Switch,
+                    DiscriminatorKey = "cmd",
+                    Cases =
+                    [
+                        new BinarySwitchCase
+                        {
+                            MatchValue = "0x8001",
+                            Children = [new BinaryNode { Key = "val", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt8 }]
+                        }
+                    ]
+                }
+            ];
+
+            var largeCmdFrame = new byte[] { 0xAA, 0x01, 0x80, 0xAB };
+            Assert.True(BinaryTreeCodec.TryDetermineFrameLength(largeCmdTree, largeCmdFrame, out var largeCmdLen, out var invalid));
+            Assert.False(invalid);
+            Assert.Equal(4, largeCmdLen);
+            var largeCmdDec = BinaryTreeCodec.Decode(largeCmdTree, largeCmdFrame);
+            Assert.True(largeCmdDec.Success, largeCmdDec.ErrorMessage);
+            Assert.Equal(0xAB, largeCmdDec.Fields.First(f => f.Key == "val").NumberValue!.Value, 0);
+
+            // 3. 标准 CRC32 向量 "123456789" -> 0xCBF43926，且旧版编码器/校验器完整支持 32 位校验
+            Assert.Equal(0xCBF4_3926U, BinaryChecksum.ComputeUInt32("123456789"u8, BinaryChecksumKind.Crc32));
+            var legacyCrc32Rule = new CustomProtocolRule
+            {
+                Name = "LegacyCrc32",
+                Kind = CustomProtocolKind.BinaryFrame,
+                SyncHeaderHex = "AA 55",
+                LengthOffset = 2,
+                LengthSize = 1,
+                PayloadOffset = 3,
+                ChecksumKind = BinaryChecksumKind.Crc32,
+                ChecksumAtEnd = true,
+                CommandRules =
+                [
+                    new BinaryCommandRule
+                    {
+                        CommandId = 0,
+                        Fields = [new BinaryFieldRule { Key = "v", Offset = 0, DataType = BinaryFieldType.UInt16 }]
+                    }
+                ]
+            };
+
+            var legacyEnc = CustomProtocolEncoder.EncodeBinary(legacyCrc32Rule, 0, new Dictionary<string, string> { ["v"] = "4660" });
+            Assert.True(legacyEnc.Success, legacyEnc.ErrorMessage);
+            Assert.Equal(9, legacyEnc.Bytes.Length);
+            Assert.True(CustomBinaryProtocolEngine.ValidateChecksum(legacyCrc32Rule, legacyEnc.Bytes));
+        }
+
+        [Fact]
+        public void BitGroupSubBitDrivesSwitchFraming_And_SameHeaderMultiRulePrefersValidChecksum()
+        {
+            // 1. BitGroup 子位段作为 Switch 判别字：AA 81 AB（0x81 低 2 位为 1 -> 命中 case 1 的 UInt8，总长 3 字节）
+            List<BinaryNode> bitSwitchTree =
+            [
+                new BinaryNode { Key = "hdr", Kind = BinaryNodeKind.Const, ConstHex = "AA" },
+                new BinaryNode
+                {
+                    Key = "status",
+                    Kind = BinaryNodeKind.BitGroup,
+                    ByteSize = 1,
+                    Bits =
+                    [
+                        new BinaryBitSlice { Key = "cmd", Name = "命令", BitOffset = 0, BitLength = 2 },
+                        new BinaryBitSlice { Key = "flags", Name = "标志", BitOffset = 2, BitLength = 6 }
+                    ]
+                },
+                new BinaryNode
+                {
+                    Key = "body",
+                    Kind = BinaryNodeKind.Switch,
+                    DiscriminatorKey = "cmd",
+                    Cases =
+                    [
+                        new BinarySwitchCase
+                        {
+                            MatchValue = "1",
+                            Children = [new BinaryNode { Key = "val", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt8 }]
+                        }
+                    ]
+                }
+            ];
+
+            var bitFrame = new byte[] { 0xAA, 0x81, 0xAB };
+            Assert.True(BinaryTreeCodec.TryDetermineFrameLength(bitSwitchTree, bitFrame, out var bitFrameLen, out var invalid));
+            Assert.False(invalid);
+            Assert.Equal(3, bitFrameLen);
+
+            // 2. 同帧头（AA）但不同校验算法（Sum8 vs Xor8）的两条规则同时开启，优先命中校验通过的那条
+            var ruleSum = new CustomProtocolRule
+            {
+                Name = "RuleSum8",
+                Enabled = true,
+                Kind = CustomProtocolKind.BinaryFrame,
+                BinaryNodes =
+                [
+                    new BinaryNode { Key = "hdr", Kind = BinaryNodeKind.Const, ConstHex = "AA" },
+                    new BinaryNode { Key = "val", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt8 },
+                    new BinaryNode { Key = "ck", Kind = BinaryNodeKind.Checksum, ChecksumKind = BinaryChecksumKind.Sum8 }
+                ]
+            };
+            var ruleXor = new CustomProtocolRule
+            {
+                Name = "RuleXor8",
+                Enabled = true,
+                Kind = CustomProtocolKind.BinaryFrame,
+                BinaryNodes =
+                [
+                    new BinaryNode { Key = "hdr", Kind = BinaryNodeKind.Const, ConstHex = "AA" },
+                    new BinaryNode { Key = "val", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt8 },
+                    new BinaryNode { Key = "ck", Kind = BinaryNodeKind.Checksum, ChecksumKind = BinaryChecksumKind.Xor8 }
+                ]
+            };
+
+            var parser = new ConfigurableBinaryParser(() => [ruleSum, ruleXor]);
+            // AA ^ 02 = A8（命中 RuleXor8），而 AA + 02 = AC（RuleSum8 校验失败）
+            Assert.True(parser.TryParse(new RawFrame("ch1", PacketDirection.Rx, 1, new byte[] { 0xAA, 0x02, 0xA8 }), out var parsed));
+            Assert.NotNull(parsed);
+            Assert.True(parsed!.IsValid, parsed.ErrorMessage);
+            Assert.Equal("RuleXor8", parsed.ProtocolName);
+        }
+
+        [Fact]
+        public void SameHeaderDifferentLengthRules_RequireFullFrameConsumption_And_BitGroupEncodeMatchesSwitch()
+        {
+            // 1. 同帧头（AA 55）不同帧长（4B vs 5B）规则并存：5B 合法帧不能被 4B 短规则抢走
+            var shortRule = new CustomProtocolRule
+            {
+                Name = "Short4B",
+                Enabled = true,
+                Kind = CustomProtocolKind.BinaryFrame,
+                BinaryNodes =
+                [
+                    new BinaryNode { Key = "hdr", Kind = BinaryNodeKind.Const, ConstHex = "AA 55" },
+                    new BinaryNode { Key = "d1", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt8 },
+                    new BinaryNode { Key = "ck", Kind = BinaryNodeKind.Checksum, ChecksumKind = BinaryChecksumKind.Sum8 }
+                ]
+            };
+            var longRule = new CustomProtocolRule
+            {
+                Name = "Long5B",
+                Enabled = true,
+                Kind = CustomProtocolKind.BinaryFrame,
+                BinaryNodes =
+                [
+                    new BinaryNode { Key = "hdr", Kind = BinaryNodeKind.Const, ConstHex = "AA 55" },
+                    new BinaryNode { Key = "d1", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt8 },
+                    new BinaryNode { Key = "d2", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt8 },
+                    new BinaryNode { Key = "ck", Kind = BinaryNodeKind.Checksum, ChecksumKind = BinaryChecksumKind.Sum8 }
+                ]
+            };
+
+            // AA + 55 + 01 = 0x100 (Sum8=0x00), AA + 55 + 01 + 12 = 0x112 (Sum8=0x12)
+            // 构造 d2 = 0x00 时：AA 55 01 00 00 的前 4 字节 Sum8 也恰好是 0x00，专测完整帧长约束！
+            var parser = new ConfigurableBinaryParser(() => [shortRule, longRule]);
+            var frame5B = new RawFrame("ch1", PacketDirection.Rx, 1, new byte[] { 0xAA, 0x55, 0x01, 0x00, 0x00 });
+            Assert.True(parser.TryParse(frame5B, out var parsed5B));
+            Assert.NotNull(parsed5B);
+            Assert.True(parsed5B!.IsValid);
+            Assert.Equal("Long5B", parsed5B.ProtocolName);
+            Assert.Contains(parsed5B.Fields, f => f.Key == "d2");
+
+            // 2. BitGroup 未填值（默认 0）及超位宽输入（2-bit 填 5 -> 实际写入 1）封包后，均能被自身解码通过
+            List<BinaryNode> bitSwitchTree =
+            [
+                new BinaryNode { Key = "hdr", Kind = BinaryNodeKind.Const, ConstHex = "AA" },
+                new BinaryNode
+                {
+                    Key = "ctrl",
+                    Kind = BinaryNodeKind.BitGroup,
+                    ByteSize = 1,
+                    Bits = [new BinaryBitSlice { Key = "cmd", BitOffset = 0, BitLength = 2 }]
+                },
+                new BinaryNode
+                {
+                    Key = "body",
+                    Kind = BinaryNodeKind.Switch,
+                    DiscriminatorKey = "cmd",
+                    Cases =
+                    [
+                        new BinarySwitchCase
+                        {
+                            MatchValue = "0",
+                            Children = [new BinaryNode { Key = "v0", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt8, DefaultValue = "0x11" }]
+                        },
+                        new BinarySwitchCase
+                        {
+                            MatchValue = "1",
+                            Children = [new BinaryNode { Key = "v1", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt8, DefaultValue = "0x22" }]
+                        }
+                    ]
+                }
+            ];
+
+            // 未填写 cmd -> 默认写入 0 -> 应走 case 0 生成 3 字节 [AA 00 11]
+            var encDefault = BinaryTreeCodec.Encode(bitSwitchTree);
+            Assert.True(encDefault.Success, encDefault.ErrorMessage);
+            Assert.Equal(new byte[] { 0xAA, 0x00, 0x11 }, encDefault.Bytes);
+            Assert.True(BinaryTreeCodec.Decode(bitSwitchTree, encDefault.Bytes).Success);
+
+            // 2-bit 填写 5 -> 掩码写入 1 -> 应走 case 1 生成 3 字节 [AA 01 22]
+            var encMasked = BinaryTreeCodec.Encode(bitSwitchTree, new Dictionary<string, string> { ["cmd"] = "5" });
+            Assert.True(encMasked.Success, encMasked.ErrorMessage);
+            Assert.Equal(new byte[] { 0xAA, 0x01, 0x22 }, encMasked.Bytes);
+            Assert.True(BinaryTreeCodec.Decode(bitSwitchTree, encMasked.Bytes).Success);
+        }
     }
 }
