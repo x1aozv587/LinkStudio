@@ -637,7 +637,7 @@ namespace LinkStudio.UI.State
             var parts = new List<string>(3);
             if (serial.ShowTimestamp)
             {
-                parts.Add(entry.Timestamp.ToLocalTime().ToString("HH:mm:ss.fff"));
+                parts.Add(entry.Timestamp.ToLocalTime().ToString(serial.GetTimestampFormat()));
             }
 
             if (serial.ShowDirection)

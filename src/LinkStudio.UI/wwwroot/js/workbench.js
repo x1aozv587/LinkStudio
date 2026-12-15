@@ -110,11 +110,58 @@ export function attachAutoScrollWatcher(element, dotNetRef) {
         }
     };
 
+    const formatRowFragmentLine = (container) => {
+        const parts = [];
+        for (const child of container.children) {
+            const text = (child.textContent ?? "").replace(/\r?\n/g, "");
+            if (text.length > 0) {
+                parts.push(text);
+            }
+        }
+        return parts.join(" ");
+    };
+
+    const onCopy = (e) => {
+        const selection = window.getSelection();
+        if (!selection || selection.isCollapsed || selection.rangeCount === 0 || !e.clipboardData) {
+            return;
+        }
+
+        const range = selection.getRangeAt(0);
+        if (!element.contains(range.commonAncestorContainer)) {
+            return;
+        }
+
+        const fragment = range.cloneContents();
+        const rows = fragment.querySelectorAll(".ls-log-row");
+        let normalized = null;
+
+        if (rows.length > 0) {
+            const lines = [];
+            for (const row of rows) {
+                const line = formatRowFragmentLine(row);
+                if (line.length > 0) {
+                    lines.push(line);
+                }
+            }
+            normalized = lines.join("\r\n");
+        } else if (fragment.querySelector(".ls-log-time, .ls-log-dir, .ls-log-body")) {
+            // 单行内跨时间/方向/正文选区时合并为单行；仅在正文中局部选词则保留浏览器默认复制。
+            normalized = formatRowFragmentLine(fragment);
+        }
+
+        if (normalized !== null) {
+            e.preventDefault();
+            e.clipboardData.setData("text/plain", normalized);
+        }
+    };
+
     element.addEventListener("scroll", onScroll, { passive: true });
     element.addEventListener("wheel", onWheel, { passive: true });
     element.addEventListener("pointerdown", onPointerDown, { passive: true });
     element.addEventListener("keydown", onKeyDown);
     element.addEventListener("mousedown", onMouseDown);
+    element.addEventListener("copy", onCopy);
 
     return {
         dispose() {
@@ -123,6 +170,7 @@ export function attachAutoScrollWatcher(element, dotNetRef) {
             element.removeEventListener("pointerdown", onPointerDown);
             element.removeEventListener("keydown", onKeyDown);
             element.removeEventListener("mousedown", onMouseDown);
+            element.removeEventListener("copy", onCopy);
         }
     };
 }

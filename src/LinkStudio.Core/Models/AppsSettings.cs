@@ -73,7 +73,8 @@ namespace LinkStudio.Core.Models
                     FontSize = 16,
                     DisplayMode = "Utf8",
                     ShowTimestamp = true,
-                    ShowDirection = true,
+                    ShowDateInTimestamp = false,
+                    ShowDirection = false,
                     ShowPayload = true,
                     SplitByNewLine = true,
                     IsAutoScroll = true,
@@ -143,7 +144,8 @@ namespace LinkStudio.Core.Models
         public int FontSize { get; set; } = 16;
         public string DisplayMode { get; set; } = "Utf8";
         public bool ShowTimestamp { get; set; } = true;
-        public bool ShowDirection { get; set; } = true;
+        public bool ShowDateInTimestamp { get; set; }
+        public bool ShowDirection { get; set; } = false;
         public bool ShowPayload { get; set; } = true;
         public bool SplitByNewLine { get; set; } = true;
         public int MaxDisplayLines { get; set; } = 500;

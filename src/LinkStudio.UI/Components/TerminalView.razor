@@ -341,7 +341,7 @@
                          @ondblclick="() => CopyEntryAsync(entry)">
                         @if (Settings.Serial.ShowTimestamp)
                         {
-                            <span class="ls-log-time">@entry.Timestamp.ToLocalTime().ToString("HH:mm:ss.fff")</span>
+                            <span class="ls-log-time">@entry.Timestamp.ToLocalTime().ToString(Settings.Serial.GetTimestampFormat())</span>
                         }
                         @if (Settings.Serial.ShowDirection)
                         {
@@ -670,6 +670,22 @@
                             <span class="ls-switch-track"></span>
                         </label>
                     </div>
+
+                    @if (Settings.Serial.ShowTimestamp)
+                    {
+                        <div class="ls-drawer-row ls-drawer-subrow">
+                            <div class="ls-setting-info">
+                                <span class="ls-drawer-label">显示年月日</span>
+                                <span class="ls-setting-desc">以 yyyy-MM-dd HH:mm:ss.fff 格式显示与落盘，方便跨天长测日志定位。</span>
+                            </div>
+                            <label class="ls-switch">
+                                <input type="checkbox"
+                                       checked="@Settings.Serial.ShowDateInTimestamp"
+                                       @onchange="e => UpdateBool(v => Settings.Serial.ShowDateInTimestamp = v, e)" />
+                                <span class="ls-switch-track"></span>
+                            </label>
+                        </div>
+                    }
 
                     <div class="ls-drawer-row">
                         <span class="ls-drawer-label">显示 TX / RX 栏</span>
