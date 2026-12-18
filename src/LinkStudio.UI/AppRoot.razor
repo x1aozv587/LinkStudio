@@ -625,7 +625,7 @@
     private void ApplyAppLoggingIfChanged(bool force)
     {
         var enabled = _settings.Studio.AutoSaveAppLogOnStartup;
-        var dir = _settings.Studio.AppLogDirectory;
+        var dir = _settings.Studio.GetResolvedAppLogDirectory();
         if (!force && enabled == _lastAppLogEnabled && string.Equals(dir, _lastAppLogDir, StringComparison.Ordinal))
         {
             return;

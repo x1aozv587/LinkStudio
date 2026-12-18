@@ -114,6 +114,9 @@ namespace LinkStudio.UI.State
         public event Action? ConnectionStateChanged;
         public event Action? ProtocolDataChanged;
         public event Action? CustomRulesChanged;
+        public event Action? FilterWindowsClearRequested;
+
+        public void RequestClearAllFilterWindows() => FilterWindowsClearRequested?.Invoke();
 
         public IReadOnlyList<CustomProtocolRule> ActiveCustomRules
         {
