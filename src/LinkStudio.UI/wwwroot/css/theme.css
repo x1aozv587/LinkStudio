@@ -948,23 +948,27 @@ input[type="number"] {
 
 .ls-receive-statusbar {
     height: 38px;
-    padding: 0 16px;
+    padding: 0 14px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 10px;
     background: var(--ls-bg-statusbar);
     border-top: 1px solid var(--ls-border-strong);
     border-bottom: 1px solid var(--ls-border);
     flex-shrink: 0;
+    container-type: inline-size;
+    overflow: hidden;
 }
 
 .ls-status-metrics {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
     font-size: 12px;
     color: var(--ls-text-secondary);
+    min-width: 0;
+    flex: 1 1 auto;
     overflow: hidden;
     white-space: nowrap;
 }
@@ -6106,7 +6110,22 @@ input[type="number"] {
     display: flex;
     align-items: center;
     gap: 8px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+}
+
+/* 终端状态栏按容器宽度分级隐去次要统计，始终保证单行完整显示：已连接 + REC + 自动滚屏 + 搜索 + 字号 */
+@container (max-width: 980px) {
+    .ls-receive-statusbar .ls-status-metric-bytes {
+        display: none;
+    }
+}
+
+@container (max-width: 820px) {
+    .ls-receive-statusbar .ls-status-metric-count,
+    .ls-receive-statusbar .ls-scroll-state-pill {
+        display: none;
+    }
 }
 
 .ls-pill-toggle-sm {
@@ -7445,4 +7464,29 @@ input[type="number"] {
 .ls-cf-json-actions {
     display: flex;
     justify-content: flex-end;
+}
+
+.ls-pill-toggle.is-second-clear {
+    border-color: rgba(245, 158, 11, 0.6);
+    background: rgba(245, 158, 11, 0.12);
+    color: #D97706;
+}
+
+.ls-filter-win-footer {
+    height: 36px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: var(--ls-bg-statusbar);
+    border-top: 1px solid var(--ls-border);
+    flex-shrink: 0;
+}
+
+.ls-filter-win-footer-left,
+.ls-filter-win-footer-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
 }
