@@ -37,8 +37,10 @@ namespace LinkStudio.UI.State
 
         // 应用运行日志（Serilog 诊断与故障记录，独立于串口收发数据日志）
         public bool AutoSaveAppLogOnStartup { get; set; } = true;
-        public string AppLogDirectory { get; set; } =
-            Path.Combine(AppContext.BaseDirectory, "logs", "app");
+        public string AppLogDirectory { get; set; } = AppsSettings.DefaultAppLogRelativePath;
+
+        public string GetResolvedAppLogDirectory() =>
+            AppsSettings.ResolvePortablePath(AppLogDirectory, AppsSettings.DefaultAppLogRelativePath);
 
         // 桌面端主窗口尺寸与位置记忆
         public double? WindowWidth { get; set; }
@@ -75,6 +77,7 @@ namespace LinkStudio.UI.State
         public bool ShowPayload { get; set; } = true;
         public bool SplitByNewLine { get; set; } = true;
         public bool AutoScroll { get; set; } = true;
+        public bool DoubleClearClearsFilters { get; set; }
         public int MaxDisplayLines { get; set; } = 500;
 
         public string GetTimestampFormat() => ShowDateInTimestamp ? "yyyy-MM-dd HH:mm:ss.fff" : "HH:mm:ss.fff";
@@ -87,9 +90,11 @@ namespace LinkStudio.UI.State
 
         // 串口收发数据日志（与全局应用运行日志完全独立）
         public bool AutoSaveSerialLogOnOpen { get; set; }
-        public string SerialLogDirectory { get; set; } =
-            Path.Combine(AppContext.BaseDirectory, "logs", "serial");
+        public string SerialLogDirectory { get; set; } = AppsSettings.DefaultSerialLogRelativePath;
         public string SerialLogFormat { get; set; } = ".log";
+
+        public string GetResolvedSerialLogDirectory() =>
+            AppsSettings.ResolvePortablePath(SerialLogDirectory, AppsSettings.DefaultSerialLogRelativePath);
 
         // USB HID 记住上次设备与自动重连设置
         public string LastHidDevicePath { get; set; } = string.Empty;
@@ -211,6 +216,7 @@ namespace LinkStudio.UI.State
             Serial.ShowPayload = source.Receive.ShowPayload;
             Serial.SplitByNewLine = source.Receive.SplitByNewLine;
             Serial.AutoScroll = source.Receive.IsAutoScroll;
+            Serial.DoubleClearClearsFilters = source.Receive.DoubleClearClearsFilters;
             Serial.MaxDisplayLines = source.Receive.MaxDisplayLines >= 50 ? source.Receive.MaxDisplayLines : 500;
             Serial.AutoSaveSerialLogOnOpen = source.Receive.AutoSaveSerialLogOnOpen;
             if (!string.IsNullOrWhiteSpace(source.Receive.SerialLogDirectory))
@@ -277,6 +283,7 @@ namespace LinkStudio.UI.State
                     ShowPayload = Serial.ShowPayload,
                     SplitByNewLine = Serial.SplitByNewLine,
                     IsAutoScroll = Serial.AutoScroll,
+                    DoubleClearClearsFilters = Serial.DoubleClearClearsFilters,
                     MaxDisplayLines = Serial.MaxDisplayLines,
                     AutoSaveSerialLogOnOpen = Serial.AutoSaveSerialLogOnOpen,
                     SerialLogDirectory = Serial.SerialLogDirectory,

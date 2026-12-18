@@ -45,6 +45,58 @@ namespace LinkStudio.Core.Models
         /// </summary>
         public List<SendPresetConfig> SendPreset { get; set; } = new();
 
+        public static readonly string DefaultAppLogRelativePath = Path.Combine("logs", "app");
+        public static readonly string DefaultSerialLogRelativePath = Path.Combine("logs", "serial");
+
+        /// <summary>
+        /// 将相对路径按当前程序目录解析为绝对路径；若已是自定义绝对路径则原样返回。
+        /// </summary>
+        public static string ResolvePortablePath(string? path, string defaultRelativePath)
+        {
+            var effective = string.IsNullOrWhiteSpace(path) ? defaultRelativePath : path.Trim();
+            return Path.IsPathRooted(effective)
+                ? effective
+                : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, effective));
+        }
+
+        /// <summary>
+        /// 规范化日志目录：若旧版 settings.json 中写死了当前程序目录或其他 LinkStudio-v* 便携版目录的默认 logs 子目录，
+        /// 自动转为相对路径（logs\serial / logs\app），确保升级或拷贝 config 后日志始终落盘到当前程序目录。
+        /// </summary>
+        public static string NormalizePortableLogPath(string? path, string defaultRelativePath)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return defaultRelativePath;
+            }
+
+            var trimmed = path.Trim();
+            if (!Path.IsPathRooted(trimmed))
+            {
+                return trimmed;
+            }
+
+            var suffix = Path.DirectorySeparatorChar + defaultRelativePath;
+            var altSuffix = Path.AltDirectorySeparatorChar + defaultRelativePath.Replace(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var trimmedNoEnd = trimmed.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+            if (trimmedNoEnd.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) ||
+                trimmedNoEnd.EndsWith(altSuffix, StringComparison.OrdinalIgnoreCase))
+            {
+                var rootPart = trimmedNoEnd[..^suffix.Length].TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                var currentBase = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                var rootFolderName = Path.GetFileName(rootPart);
+
+                if (string.Equals(rootPart, currentBase, StringComparison.OrdinalIgnoreCase) ||
+                    rootFolderName.StartsWith("LinkStudio-v", StringComparison.OrdinalIgnoreCase))
+                {
+                    return defaultRelativePath;
+                }
+            }
+
+            return trimmed;
+        }
+
         /// <summary>
         /// 创建一份完整的默认配置。
         /// </summary>
@@ -57,7 +109,7 @@ namespace LinkStudio.Core.Models
                 {
                     Theme = "Light",
                     AutoSaveAppLogOnStartup = true,
-                    AppLogDirectory = Path.Combine(AppContext.BaseDirectory, "logs", "app")
+                    AppLogDirectory = DefaultAppLogRelativePath
                 },
                 Connection = new SerialPortConfig
                 {
@@ -78,9 +130,10 @@ namespace LinkStudio.Core.Models
                     ShowPayload = true,
                     SplitByNewLine = true,
                     IsAutoScroll = true,
+                    DoubleClearClearsFilters = false,
                     MaxDisplayLines = 500,
                     AutoSaveSerialLogOnOpen = false,
-                    SerialLogDirectory = Path.Combine(AppContext.BaseDirectory, "logs", "serial"),
+                    SerialLogDirectory = DefaultSerialLogRelativePath,
                     SerialLogFormat = ".log"
                 },
                 Send = new SendConfig
@@ -126,7 +179,7 @@ namespace LinkStudio.Core.Models
     {
         public string Theme { get; set; } = "Light";
         public bool AutoSaveAppLogOnStartup { get; set; } = true;
-        public string AppLogDirectory { get; set; } = Path.Combine(AppContext.BaseDirectory, "logs", "app");
+        public string AppLogDirectory { get; set; } = AppsSettings.DefaultAppLogRelativePath;
         public double? WindowWidth { get; set; }
         public double? WindowHeight { get; set; }
         public double? WindowLeft { get; set; }
@@ -141,6 +194,7 @@ namespace LinkStudio.Core.Models
     public class ReceiveConfig
     {
         public bool IsAutoScroll { get; set; } = true;
+        public bool DoubleClearClearsFilters { get; set; }
         public int FontSize { get; set; } = 16;
         public string DisplayMode { get; set; } = "Utf8";
         public bool ShowTimestamp { get; set; } = true;
@@ -150,7 +204,7 @@ namespace LinkStudio.Core.Models
         public bool SplitByNewLine { get; set; } = true;
         public int MaxDisplayLines { get; set; } = 500;
         public bool AutoSaveSerialLogOnOpen { get; set; }
-        public string SerialLogDirectory { get; set; } = Path.Combine(AppContext.BaseDirectory, "logs", "serial");
+        public string SerialLogDirectory { get; set; } = AppsSettings.DefaultSerialLogRelativePath;
         public string SerialLogFormat { get; set; } = ".log";
     }
 

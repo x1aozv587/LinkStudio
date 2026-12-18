@@ -84,8 +84,8 @@
                             <span class="ls-setting-desc">默认位于应用目录下的 logs\app，点击右侧按钮通过系统弹窗选择文件夹。</span>
                         </div>
                         <div class="ls-path-picker">
-                            <span class="ls-path-display ls-mono" title="@Settings.Studio.AppLogDirectory">
-                                @Settings.Studio.AppLogDirectory
+                            <span class="ls-path-display ls-mono" title="@Settings.Studio.GetResolvedAppLogDirectory()">
+                                @Settings.Studio.GetResolvedAppLogDirectory()
                             </span>
                             <button type="button"
                                     class="ls-btn-subtle"
@@ -206,10 +206,10 @@
         _isPickingFolder = true;
         try
         {
-            var selected = await FolderPicker.PickFolderAsync("选择应用运行日志保存目录", Settings.Studio.AppLogDirectory);
+            var selected = await FolderPicker.PickFolderAsync("选择应用运行日志保存目录", Settings.Studio.GetResolvedAppLogDirectory());
             if (!string.IsNullOrWhiteSpace(selected))
             {
-                Settings.Studio.AppLogDirectory = selected;
+                Settings.Studio.AppLogDirectory = LinkStudio.Core.Models.AppsSettings.NormalizePortableLogPath(selected, LinkStudio.Core.Models.AppsSettings.DefaultAppLogRelativePath);
                 Settings.NotifyChanged();
             }
         }

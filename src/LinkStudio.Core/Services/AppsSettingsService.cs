@@ -105,15 +105,13 @@ namespace LinkStudio.Core.Services
             settings.Send ??= defaults.Send;
             settings.SendPreset ??= defaults.SendPreset;
 
-            if (string.IsNullOrWhiteSpace(settings.Studio.AppLogDirectory))
-            {
-                settings.Studio.AppLogDirectory = defaults.Studio.AppLogDirectory;
-            }
+            settings.Studio.AppLogDirectory = AppsSettings.NormalizePortableLogPath(
+                settings.Studio.AppLogDirectory,
+                AppsSettings.DefaultAppLogRelativePath);
 
-            if (string.IsNullOrWhiteSpace(settings.Receive.SerialLogDirectory))
-            {
-                settings.Receive.SerialLogDirectory = defaults.Receive.SerialLogDirectory;
-            }
+            settings.Receive.SerialLogDirectory = AppsSettings.NormalizePortableLogPath(
+                settings.Receive.SerialLogDirectory,
+                AppsSettings.DefaultSerialLogRelativePath);
 
             if (settings.Connection.BaudRate <= 0)
             {

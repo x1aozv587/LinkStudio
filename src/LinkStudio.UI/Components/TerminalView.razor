@@ -204,6 +204,26 @@
                 </button>
             </div>
 
+            <div class="ls-status-search-split" role="group" aria-label="终端搜索操作">
+                <button type="button"
+                        class="ls-pill-toggle ls-pill-toggle-sm @(SessionHub.CompiledRules.Count > 0 || FilterWindowService.OpenCount > 0 ? "is-active" : string.Empty)"
+                        title="@(FilterWindowService.IsSupported ? "打开或聚焦独立搜索窗口 (Ctrl+F)" : "仅桌面端支持独立搜索窗口")"
+                        disabled="@(!FilterWindowService.IsSupported)"
+                        @onclick="FilterWindowService.OpenOrActivate">
+                    搜索@(FilterWindowService.OpenCount > 0 ? $" ({FilterWindowService.OpenCount})" : (SessionHub.CompiledRules.Count > 0 ? $" ({SessionHub.CompiledRules.Count})" : string.Empty))
+                </button>
+                @if (FilterWindowService.IsSupported)
+                {
+                    <button type="button"
+                            class="ls-icon-btn ls-icon-btn-sm ls-status-new-search-btn"
+                            title="多开一个新的独立搜索窗口"
+                            aria-label="多开一个新的独立搜索窗口"
+                            @onclick="() => FilterWindowService.OpenNew()">
+                        +
+                    </button>
+                }
+            </div>
+
             @if (FolderPicker.IsSupported)
             {
                 <button type="button"
@@ -216,18 +236,6 @@
                     </svg>
                 </button>
             }
-
-            <button type="button"
-                    class="ls-icon-btn"
-                    title="清空接收区"
-                    aria-label="清空接收区"
-                    @onclick="ClearEntries">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="3 6 5 6 21 6" />
-                    <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
-                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                </svg>
-            </button>
 
             <button type="button"
                     class="ls-icon-btn @(_isSerialSettingsOpen ? "is-active" : string.Empty)"
@@ -381,12 +389,12 @@
                         ● REC
                     </span>
                 }
-                <span>RX <strong class="ls-text-rx">@_rxBytes.ToString("N0")</strong> B</span>
-                <span>TX <strong class="ls-text-tx">@_txBytes.ToString("N0")</strong> B</span>
+                <span class="ls-status-metric-bytes">RX <strong class="ls-text-rx">@_rxBytes.ToString("N0")</strong> B</span>
+                <span class="ls-status-metric-bytes">TX <strong class="ls-text-tx">@_txBytes.ToString("N0")</strong> B</span>
                 @{
                     var totalRetained = SessionHub.EntryCount;
                 }
-                <span title="@($"当前窗口显示 {_entries.Count:N0} 条，内存保留共 {totalRetained:N0} 条（上限 {TerminalSessionHub.MaxRetainedEntries:N0} 条，搜索覆盖全量内存）")">
+                <span class="ls-status-metric-count" title="@($"当前窗口显示 {_entries.Count:N0} 条，内存保留共 {totalRetained:N0} 条（上限 {TerminalSessionHub.MaxRetainedEntries:N0} 条，搜索覆盖全量内存）")">
                     @(totalRetained > _entries.Count ? $"{_entries.Count:N0} / {totalRetained:N0} 条" : $"{_entries.Count:N0} 条")
                 </span>
 
@@ -418,25 +426,18 @@
                     自动滚屏
                 </button>
 
-                <div class="ls-status-search-split" role="group" aria-label="终端搜索操作">
-                    <button type="button"
-                            class="ls-pill-toggle ls-pill-toggle-sm @(SessionHub.CompiledRules.Count > 0 || FilterWindowService.OpenCount > 0 ? "is-active" : string.Empty)"
-                            title="@(FilterWindowService.IsSupported ? "打开或聚焦独立搜索窗口 (Ctrl+F)" : "仅桌面端支持独立搜索窗口")"
-                            disabled="@(!FilterWindowService.IsSupported)"
-                            @onclick="FilterWindowService.OpenOrActivate">
-                        搜索@(FilterWindowService.OpenCount > 0 ? $" ({FilterWindowService.OpenCount})" : (SessionHub.CompiledRules.Count > 0 ? $" ({SessionHub.CompiledRules.Count})" : string.Empty))
-                    </button>
-                    @if (FilterWindowService.IsSupported)
-                    {
-                        <button type="button"
-                                class="ls-icon-btn ls-icon-btn-sm ls-status-new-search-btn"
-                                title="多开一个新的独立搜索窗口"
-                                aria-label="多开一个新的独立搜索窗口"
-                                @onclick="() => FilterWindowService.OpenNew()">
-                            +
-                        </button>
-                    }
-                </div>
+                @{
+                    var isSecondClearReady = Settings.Serial.DoubleClearClearsFilters
+                        && _entries.Count == 0
+                        && FilterWindowService.OpenCount > 0;
+                }
+                <button type="button"
+                        class="ls-pill-toggle ls-pill-toggle-sm @(isSecondClearReady ? "is-second-clear" : string.Empty)"
+                        title="@(isSecondClearReady ? "主终端已空，再次点击将清空全部已打开的搜索窗口" : "清空接收区")"
+                        aria-label="@(isSecondClearReady ? "再次点击清空全部搜索窗" : "清空接收区")"
+                        @onclick="OnClearButtonClick">
+                    @(isSecondClearReady ? "再点清搜索" : "清屏")
+                </button>
 
                 <div class="ls-font-control">
                 <label for="ls-font-slider" class="ls-inline-label">字号</label>
@@ -763,6 +764,19 @@
                     </div>
 
                     <div class="ls-drawer-row">
+                        <div class="ls-setting-info">
+                            <span class="ls-drawer-label">二次清屏联动搜索窗</span>
+                            <span class="ls-setting-desc">第 1 次点清屏清空主终端；主终端为空时再点一次，清空全部已打开的搜索窗。</span>
+                        </div>
+                        <label class="ls-switch">
+                            <input type="checkbox"
+                                   checked="@Settings.Serial.DoubleClearClearsFilters"
+                                   @onchange="e => UpdateBool(v => Settings.Serial.DoubleClearClearsFilters = v, e)" />
+                            <span class="ls-switch-track"></span>
+                        </label>
+                    </div>
+
+                    <div class="ls-drawer-row">
                         <span class="ls-drawer-label">界面最大保留条数</span>
                         <LinkSelect TValue="int"
                                     Options="_maxLinesOptions"
@@ -811,8 +825,8 @@
                     <div class="ls-drawer-row ls-drawer-row-stack">
                         <span class="ls-drawer-label">串口日志保存目录</span>
                         <div class="ls-path-picker">
-                            <span class="ls-path-display ls-mono" title="@Settings.Serial.SerialLogDirectory">
-                                @Settings.Serial.SerialLogDirectory
+                            <span class="ls-path-display ls-mono" title="@Settings.Serial.GetResolvedSerialLogDirectory()">
+                                @Settings.Serial.GetResolvedSerialLogDirectory()
                             </span>
                             <button type="button"
                                     class="ls-btn-subtle"
@@ -1126,8 +1140,8 @@
     private void OpenSerialLogFolder()
     {
         var dir = _logRecorder is not null
-            ? Path.GetDirectoryName(_logRecorder.FilePath) ?? Settings.Serial.SerialLogDirectory
-            : Settings.Serial.SerialLogDirectory;
+            ? Path.GetDirectoryName(_logRecorder.FilePath) ?? Settings.Serial.GetResolvedSerialLogDirectory()
+            : Settings.Serial.GetResolvedSerialLogDirectory();
         if (!FolderPicker.OpenFolder(dir))
         {
             ShowTerminalToast("打开日志目录失败");
@@ -1934,7 +1948,7 @@
                 _logRecorder = new SerialLogRecorder(
                     bus,
                     device.Id,
-                    Settings.Serial.SerialLogDirectory,
+                    Settings.Serial.GetResolvedSerialLogDirectory(),
                     device.Name,
                     () => Settings.CreateSerialLogOptions());
             }
@@ -2092,7 +2106,7 @@
         var selected = await FilePicker.PickFileAsync(
             "选择要回放的串口或协议日志文件",
             "日志文件 (*.log;*.txt;*.nmea;*.jsonl)|*.log;*.txt;*.nmea;*.jsonl|所有文件 (*.*)|*.*",
-            Settings.Serial.SerialLogDirectory);
+            Settings.Serial.GetResolvedSerialLogDirectory());
         if (!string.IsNullOrWhiteSpace(selected))
         {
             _replayFilePath = selected;
@@ -2445,6 +2459,18 @@
         _entries = SessionHub.GetEntriesTailSnapshot(Settings.Serial.MaxDisplayLines);
     }
 
+    private void OnClearButtonClick()
+    {
+        if (Settings.Serial.DoubleClearClearsFilters && _entries.Count == 0 && FilterWindowService.OpenCount > 0)
+        {
+            SessionHub.RequestClearAllFilterWindows();
+            ShowTerminalToast("已清空全部搜索窗");
+            return;
+        }
+
+        ClearEntries();
+    }
+
     private void ClearEntries()
     {
         SessionHub.ClearEntries();
@@ -2518,10 +2544,10 @@
         _isPickingFolder = true;
         try
         {
-            var selected = await FolderPicker.PickFolderAsync("选择串口收发日志保存目录", Settings.Serial.SerialLogDirectory);
+            var selected = await FolderPicker.PickFolderAsync("选择串口收发日志保存目录", Settings.Serial.GetResolvedSerialLogDirectory());
             if (!string.IsNullOrWhiteSpace(selected))
             {
-                Settings.Serial.SerialLogDirectory = selected;
+                Settings.Serial.SerialLogDirectory = AppsSettings.NormalizePortableLogPath(selected, AppsSettings.DefaultSerialLogRelativePath);
                 Settings.NotifyChanged();
             }
         }
@@ -2575,7 +2601,7 @@
                 _logRecorder = new SerialLogRecorder(
                     bus,
                     device.Id,
-                    Settings.Serial.SerialLogDirectory,
+                    Settings.Serial.GetResolvedSerialLogDirectory(),
                     device.Name,
                     () => Settings.CreateSerialLogOptions());
             }
