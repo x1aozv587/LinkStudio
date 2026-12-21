@@ -7472,21 +7472,19 @@ input[type="number"] {
     color: #D97706;
 }
 
-.ls-filter-win-footer {
+.ls-filter-result-toolbar {
     height: 36px;
-    padding: 0 12px;
+    padding: 0 14px;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 10px;
+    justify-content: flex-start;
+    gap: 8px;
     background: var(--ls-bg-statusbar);
-    border-top: 1px solid var(--ls-border);
+    border-bottom: 1px solid var(--ls-border);
     flex-shrink: 0;
 }
 
-.ls-filter-win-footer-left,
-.ls-filter-win-footer-right {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+.ls-filter-result-toolbar .ls-filter-win-count {
+    font-variant-numeric: tabular-nums;
+    margin-left: 2px;
 }
