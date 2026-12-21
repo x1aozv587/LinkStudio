@@ -1173,8 +1173,12 @@
             _userScrolledUp = scrolledUp;
             if (!scrolledUp)
             {
-                // 用户重新滚回底部时，恢复常规行数上限裁剪，释放临时保留的历史行。
+                // 用户重新滚回底部时，恢复常规行数上限裁剪并立即拉回最新尾部。
                 TrimEntriesToLimit();
+                if (Settings.Serial.AutoScroll)
+                {
+                    _pendingScrollToBottom = true;
+                }
             }
 
             StateHasChanged();
@@ -1391,7 +1395,11 @@
                 return;
             }
 
-            RefreshPorts();
+            await RefreshPortsAsync();
+            if (_mode == DeviceMode.UsbHid || _device is UsbHidDevice)
+            {
+                await RefreshHidDevicesAsync();
+            }
 
             // 如果当前正打开的真实串口已从系统端口列表消失，或底层 USB-CDC 句柄已失效（Windows 在句柄未关时会残留同名 COM），
             // 立即探测并在拔线时自动关闭释放句柄，避免僵尸端口留在注册表导致再次插入出现重复 COM 项。
@@ -1417,7 +1425,7 @@
                         _isChanging = false;
                     }
 
-                    RefreshPorts();
+                    await RefreshPortsAsync();
                 }
             }
             else if (_device is UsbHidDevice activeHid
@@ -1440,7 +1448,7 @@
                     _isChanging = false;
                 }
 
-                RefreshHidDevices();
+                await RefreshHidDevicesAsync();
             }
             else if (_mode == DeviceMode.UsbHid
                 && _device is null
@@ -1636,27 +1644,48 @@
         UpdateSetting(() => Settings.Serial.HidReportIdHex = string.IsNullOrWhiteSpace(raw) ? "00" : raw);
     }
 
-    private void RefreshHidDevices()
+    private int _isRefreshingHid;
+    private int _isRefreshingPorts;
+
+    private void RefreshHidDevices() => _ = RefreshHidDevicesAsync();
+
+    private async Task RefreshHidDevicesAsync()
     {
-        _hidDevices = UsbHidDevice.GetAvailableDevices();
-        _hidOptions = _hidDevices
-            .Select(d => new LinkSelect<string>.SelectOption(d.DevicePath, d.DisplayName))
-            .ToArray();
-
-        if (_hidDevices.Count == 0)
-        {
-            _selectedHidPath = string.Empty;
-            return;
-        }
-
-        if (_hidDevices.Any(d => string.Equals(d.DevicePath, _selectedHidPath, StringComparison.OrdinalIgnoreCase)))
+        if (Interlocked.CompareExchange(ref _isRefreshingHid, 1, 0) != 0)
         {
             return;
         }
 
-        // 优先匹配上次连接过的完整路径，其次按相同 VID:PID 设备码自动选中。
-        var remembered = FindRememberedHidDevice();
-        _selectedHidPath = remembered?.DevicePath ?? _hidDevices[0].DevicePath;
+        try
+        {
+            var devices = await Task.Run(() => UsbHidDevice.GetAvailableDevices());
+            if (_disposed)
+            {
+                return;
+            }
+
+            _hidDevices = devices;
+            _hidOptions = _hidDevices
+                .Select(d => new LinkSelect<string>.SelectOption(d.DevicePath, d.DisplayName))
+                .ToArray();
+
+            if (_hidDevices.Count == 0)
+            {
+                _selectedHidPath = string.Empty;
+            }
+            else if (!_hidDevices.Any(d => string.Equals(d.DevicePath, _selectedHidPath, StringComparison.OrdinalIgnoreCase)))
+            {
+                // 优先匹配上次连接过的完整路径，其次按相同 VID:PID 设备码自动选中。
+                var remembered = FindRememberedHidDevice();
+                _selectedHidPath = remembered?.DevicePath ?? _hidDevices[0].DevicePath;
+            }
+
+            await InvokeAsync(StateHasChanged);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _isRefreshingHid, 0);
+        }
     }
 
     private HidDeviceInfo? FindRememberedHidDevice()
@@ -1734,14 +1763,26 @@
         }
     }
 
-    private void RefreshPorts()
+    private void RefreshPorts() => _ = RefreshPortsAsync();
+
+    private async Task RefreshPortsAsync()
     {
-        RefreshHidDevices();
+        if (Interlocked.CompareExchange(ref _isRefreshingPorts, 1, 0) != 0)
+        {
+            return;
+        }
+
         try
         {
-            _availablePorts = SerialPortDevice.GetAvailablePorts()
+            var ports = await Task.Run(() => SerialPortDevice.GetAvailablePorts()
                 .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
-                .ToArray();
+                .ToArray());
+            if (_disposed)
+            {
+                return;
+            }
+
+            _availablePorts = ports;
             _portOptions = _availablePorts.Select(p => new LinkSelect<string>.SelectOption(p, p)).ToArray();
 
             if (_availablePorts.Length == 0)
@@ -1752,6 +1793,8 @@
             {
                 _selectedPort = _availablePorts[0];
             }
+
+            await InvokeAsync(StateHasChanged);
         }
         catch (Exception error)
         {
@@ -1760,6 +1803,10 @@
             _portOptions = [];
             _selectedPort = string.Empty;
             _connectionError = "枚举串口列表失败，请检查系统串口驱动。";
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _isRefreshingPorts, 0);
         }
     }
 

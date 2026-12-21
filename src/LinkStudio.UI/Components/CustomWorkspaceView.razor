@@ -584,8 +584,14 @@
         _refreshThrottleTimer = new Timer(OnThrottleElapsed, null, Timeout.Infinite, Timeout.Infinite);
         DetachedWindows.Changed += HandleDetachedWindowsChanged;
         WorkspaceState.Changed += HandleExternalWorkspaceChanged;
-        RefreshSerialPorts();
-        RefreshHidDevices();
+        if (Workspace.Source?.Mode == WorkspaceSourceMode.DedicatedSerial)
+        {
+            RefreshSerialPorts();
+        }
+        else if (Workspace.Source?.Mode == WorkspaceSourceMode.DedicatedHid)
+        {
+            RefreshHidDevices();
+        }
         BindActiveHub();
     }
 
@@ -715,31 +721,77 @@
         new(WorkspaceSourceMode.DedicatedHid, "独立 HID")
     ];
 
-    private void RefreshSerialPorts()
-    {
-        var ports = SerialPortDevice.GetAvailablePorts();
-        _portOptions = ports
-            .Select(port => new LinkSelect<string>.SelectOption(port, port))
-            .ToArray();
+    private int _isRefreshingSerialPorts;
+    private int _isRefreshingHidDevices;
 
-        if (string.IsNullOrWhiteSpace(Workspace.Source.PortName) && ports.Length > 0)
+    private void RefreshSerialPorts() => _ = RefreshSerialPortsAsync();
+
+    private async Task RefreshSerialPortsAsync()
+    {
+        if (Interlocked.CompareExchange(ref _isRefreshingSerialPorts, 1, 0) != 0)
         {
-            Workspace.Source.PortName = ports[0];
+            return;
+        }
+
+        try
+        {
+            var ports = await Task.Run(() => SerialPortDevice.GetAvailablePorts());
+            if (_disposed)
+            {
+                return;
+            }
+
+            _portOptions = ports
+                .Select(port => new LinkSelect<string>.SelectOption(port, port))
+                .ToArray();
+
+            if (string.IsNullOrWhiteSpace(Workspace.Source.PortName) && ports.Length > 0)
+            {
+                Workspace.Source.PortName = ports[0];
+            }
+
+            await InvokeAsync(StateHasChanged);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _isRefreshingSerialPorts, 0);
         }
     }
 
-    private void RefreshHidDevices()
-    {
-        _hidDevices = UsbHidDevice.GetAvailableDevices();
-        _hidOptions = _hidDevices
-            .Select(d => new LinkSelect<string>.SelectOption(d.DevicePath, d.DisplayName))
-            .ToArray();
+    private void RefreshHidDevices() => _ = RefreshHidDevicesAsync();
 
-        if ((!Workspace.Source.Options.TryGetValue("hidPath", out var existing) || string.IsNullOrWhiteSpace(existing))
-            && _hidDevices.Count > 0)
+    private async Task RefreshHidDevicesAsync()
+    {
+        if (Interlocked.CompareExchange(ref _isRefreshingHidDevices, 1, 0) != 0)
         {
-            Workspace.Source.Options["hidPath"] = _hidDevices[0].DevicePath;
-            Workspace.Source.Options["hidName"] = _hidDevices[0].DisplayName;
+            return;
+        }
+
+        try
+        {
+            var devices = await Task.Run(() => UsbHidDevice.GetAvailableDevices());
+            if (_disposed)
+            {
+                return;
+            }
+
+            _hidDevices = devices;
+            _hidOptions = _hidDevices
+                .Select(d => new LinkSelect<string>.SelectOption(d.DevicePath, d.DisplayName))
+                .ToArray();
+
+            if ((!Workspace.Source.Options.TryGetValue("hidPath", out var existing) || string.IsNullOrWhiteSpace(existing))
+                && _hidDevices.Count > 0)
+            {
+                Workspace.Source.Options["hidPath"] = _hidDevices[0].DevicePath;
+                Workspace.Source.Options["hidName"] = _hidDevices[0].DisplayName;
+            }
+
+            await InvokeAsync(StateHasChanged);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _isRefreshingHidDevices, 0);
         }
     }
 

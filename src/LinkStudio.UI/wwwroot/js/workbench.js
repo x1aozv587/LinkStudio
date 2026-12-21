@@ -38,6 +38,7 @@ export function attachAutoScrollWatcher(element, dotNetRef) {
 
     let lastNearBottom = true;
     let userScrollUpIntentUntil = 0;
+    let lastWheelResumeAt = 0;
 
     // 只有真实的用户向上交互（滚轮上滑、按住滚动条、方向/翻页键）才允许锁定停止自动滚底，
     // 彻底杜绝高速日志达到行数上限从顶部裁剪 DOM 时，浏览器自动钳位 scrollTop 造成的误停。
@@ -48,6 +49,17 @@ export function attachAutoScrollWatcher(element, dotNetRef) {
     const onWheel = (e) => {
         if (e.deltaY < 0) {
             markUserScrollUpIntent();
+        } else if (e.deltaY > 0) {
+            // 用户在已经贴底的情况下继续向下滚动滚轮（如从搜索跳转停在最后一条后想恢复滚屏）：
+            // 此时 scrollTop 已到底不会再触发 scroll 事件，主动通知 Blazor 解除暂停并贴底跟随。
+            const distanceToBottom = element.scrollHeight - element.scrollTop - element.clientHeight;
+            const now = Date.now();
+            if (distanceToBottom <= 28 && now - lastWheelResumeAt >= 150) {
+                lastWheelResumeAt = now;
+                lastNearBottom = true;
+                element.dataset.userScrolledUp = "false";
+                dotNetRef.invokeMethodAsync("OnTerminalScrollPositionChanged", true);
+            }
         }
     };
 
