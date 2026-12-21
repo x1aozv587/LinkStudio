@@ -89,7 +89,9 @@ namespace LinkStudio.Core.Devices.Serial
                 StopBits = _config.StopBits,
                 Parity = _config.Parity,
                 Handshake = _config.FlowControl,
-                DtrEnable = _config.DtrEnable
+                DtrEnable = _config.DtrEnable,
+                ReadTimeout = 1000,
+                WriteTimeout = 3000
             };
 
             // 硬件 RTS/CTS 流控由驱动接管 RTS 引脚，不可手动写 RtsEnable，否则会抛出 InvalidOperationException。

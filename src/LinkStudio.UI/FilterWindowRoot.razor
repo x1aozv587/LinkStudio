@@ -109,6 +109,50 @@
             }
         </section>
 
+        <!-- 搜索结果快捷工具栏：紧贴搜索栏下方左侧，所有按钮位置固定，计数置右不推挤按钮 -->
+        <div class="ls-filter-result-toolbar" role="toolbar" aria-label="命中结果操作">
+            <button type="button"
+                    class="ls-pill-toggle ls-pill-toggle-sm"
+                    title="仅清空当前搜索窗口的命中列表，不影响主终端及其他搜索窗"
+                    disabled="@(_matchedEntries.Count == 0)"
+                    @onclick="ClearLocalMatches">
+                清屏
+            </button>
+            <button type="button"
+                    class="ls-pill-toggle ls-pill-toggle-sm"
+                    disabled="@(_matchedEntries.Count == 0)"
+                    @onclick="CopyAllMatchedAsync">
+                复制命中
+            </button>
+
+            <div class="ls-jump-group" role="group" aria-label="跳转命中项">
+                <button type="button"
+                        class="ls-icon-btn ls-icon-btn-sm"
+                        title="跳转到上一条命中并在主窗口定位"
+                        aria-label="上一条命中"
+                        disabled="@(_matchedEntries.Count == 0)"
+                        @onclick="JumpPrevMatchAsync">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="18 15 12 9 6 15" />
+                    </svg>
+                </button>
+                <button type="button"
+                        class="ls-icon-btn ls-icon-btn-sm"
+                        title="跳转到下一条命中并在主窗口定位"
+                        aria-label="下一条命中"
+                        disabled="@(_matchedEntries.Count == 0)"
+                        @onclick="JumpNextMatchAsync">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="6 9 12 15 18 9" />
+                    </svg>
+                </button>
+            </div>
+
+            <span class="ls-filter-win-count ls-mono" title="@($"共 {SessionHub.EntryCount:N0} 条终端日志")">
+                <strong>@(_matchedEntries.Count > 0 && _activeMatchIndex >= 0 ? _activeMatchIndex + 1 : 0)</strong> / @_matchedEntries.Count
+            </span>
+        </div>
+
         <!-- 独立过滤结果展示区 -->
         <section class="ls-filter-results-stage" aria-label="过滤命中结果">
             <div class="ls-terminal-viewport ls-mono"
@@ -177,61 +221,6 @@
                     ↓ 回到底部
                 </button>
             }
-
-            <!-- 底部高频结果操作栏：与主终端右下角「清屏」位置统一，远离顶部「清空规则」 -->
-            <footer class="ls-filter-win-footer">
-                <div class="ls-filter-win-footer-left">
-                    <span class="ls-filter-win-count ls-mono">
-                        @if (_matchedEntries.Count > 0 && _activeMatchIndex >= 0)
-                        {
-                            <span><strong>@(_activeMatchIndex + 1)</strong> / @_matchedEntries.Count 命中（共 @SessionHub.EntryCount 条）</span>
-                        }
-                        else
-                        {
-                            <span>命中 <strong>@_matchedEntries.Count</strong> / @SessionHub.EntryCount 条</span>
-                        }
-                    </span>
-
-                    <div class="ls-jump-group" role="group" aria-label="跳转命中项">
-                        <button type="button"
-                                class="ls-icon-btn ls-icon-btn-sm"
-                                title="跳转到上一条命中并在主窗口定位"
-                                aria-label="上一条命中"
-                                disabled="@(_matchedEntries.Count == 0)"
-                                @onclick="JumpPrevMatchAsync">
-                            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                                <polyline points="18 15 12 9 6 15" />
-                            </svg>
-                        </button>
-                        <button type="button"
-                                class="ls-icon-btn ls-icon-btn-sm"
-                                title="跳转到下一条命中并在主窗口定位"
-                                aria-label="下一条命中"
-                                disabled="@(_matchedEntries.Count == 0)"
-                                @onclick="JumpNextMatchAsync">
-                            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                                <polyline points="6 9 12 15 18 9" />
-                            </svg>
-                        </button>
-                    </div>
-                </div>
-
-                <div class="ls-filter-win-footer-right">
-                    <button type="button"
-                            class="ls-pill-toggle ls-pill-toggle-sm"
-                            disabled="@(_matchedEntries.Count == 0)"
-                            @onclick="CopyAllMatchedAsync">
-                        复制命中
-                    </button>
-                    <button type="button"
-                            class="ls-pill-toggle ls-pill-toggle-sm"
-                            title="仅清空当前搜索窗口的命中列表，不影响主终端及其他搜索窗"
-                            disabled="@(_matchedEntries.Count == 0)"
-                            @onclick="ClearLocalMatches">
-                        清屏
-                    </button>
-                </div>
-            </footer>
         </section>
     </div>
 </div>
