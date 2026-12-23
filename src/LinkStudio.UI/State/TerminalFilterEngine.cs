@@ -99,6 +99,32 @@ namespace LinkStudio.UI.State
             return result;
         }
 
+        public static bool IsMatch(string text, CompiledFilterRule item)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                return false;
+            }
+
+            if (item.CompiledRegex is not null)
+            {
+                try
+                {
+                    return item.CompiledRegex.IsMatch(text);
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    // 超时跳过该规则，防止灾难性回溯卡死界面。
+                    return false;
+                }
+            }
+
+            var comparison = item.Rule.MatchCase
+                ? StringComparison.Ordinal
+                : StringComparison.OrdinalIgnoreCase;
+            return text.Contains(item.Rule.Pattern, comparison);
+        }
+
         public static bool IsMatch(string text, IReadOnlyList<CompiledFilterRule> compiledRules)
         {
             if (compiledRules.Count == 0 || string.IsNullOrEmpty(text))
@@ -108,29 +134,9 @@ namespace LinkStudio.UI.State
 
             foreach (var item in compiledRules)
             {
-                if (item.CompiledRegex is not null)
+                if (IsMatch(text, item))
                 {
-                    try
-                    {
-                        if (item.CompiledRegex.IsMatch(text))
-                        {
-                            return true;
-                        }
-                    }
-                    catch (RegexMatchTimeoutException)
-                    {
-                        // 超时跳过该规则，防止灾难性回溯卡死界面。
-                    }
-                }
-                else
-                {
-                    var comparison = item.Rule.MatchCase
-                        ? StringComparison.Ordinal
-                        : StringComparison.OrdinalIgnoreCase;
-                    if (text.Contains(item.Rule.Pattern, comparison))
-                    {
-                        return true;
-                    }
+                    return true;
                 }
             }
 

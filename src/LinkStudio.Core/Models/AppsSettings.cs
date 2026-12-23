@@ -109,7 +109,9 @@ namespace LinkStudio.Core.Models
                 {
                     Theme = "Light",
                     AutoSaveAppLogOnStartup = true,
-                    AppLogDirectory = DefaultAppLogRelativePath
+                    AppLogDirectory = DefaultAppLogRelativePath,
+                    AutoCleanupAppLogs = false,
+                    AppLogRetentionDays = 7
                 },
                 Connection = new SerialPortConfig
                 {
@@ -134,7 +136,9 @@ namespace LinkStudio.Core.Models
                     MaxDisplayLines = 500,
                     AutoSaveSerialLogOnOpen = false,
                     SerialLogDirectory = DefaultSerialLogRelativePath,
-                    SerialLogFormat = ".log"
+                    SerialLogFormat = ".log",
+                    AutoCleanupSerialLogs = false,
+                    SerialLogRetentionDays = 7
                 },
                 Send = new SendConfig
                 {
@@ -180,6 +184,8 @@ namespace LinkStudio.Core.Models
         public string Theme { get; set; } = "Light";
         public bool AutoSaveAppLogOnStartup { get; set; } = true;
         public string AppLogDirectory { get; set; } = AppsSettings.DefaultAppLogRelativePath;
+        public bool AutoCleanupAppLogs { get; set; }
+        public int AppLogRetentionDays { get; set; } = 7;
         public double? WindowWidth { get; set; }
         public double? WindowHeight { get; set; }
         public double? WindowLeft { get; set; }
@@ -206,6 +212,8 @@ namespace LinkStudio.Core.Models
         public bool AutoSaveSerialLogOnOpen { get; set; }
         public string SerialLogDirectory { get; set; } = AppsSettings.DefaultSerialLogRelativePath;
         public string SerialLogFormat { get; set; } = ".log";
+        public bool AutoCleanupSerialLogs { get; set; }
+        public int SerialLogRetentionDays { get; set; } = 7;
     }
 
     /// <summary>
