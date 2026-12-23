@@ -14,7 +14,7 @@ namespace LinkStudio.UI.State
     }
 
     /// <summary>
-    /// 界面外观主题（包含亮色、清淡护眼与柔和暗色共 8 套）。
+    /// 界面外观主题（包含亮色、淡色系、清淡护眼与柔和暗色共 11 套）。
     /// </summary>
     public enum AppTheme
     {
@@ -22,6 +22,9 @@ namespace LinkStudio.UI.State
         WarmPaper,
         SageEye,
         MistBlue,
+        LavenderMist,
+        SakuraBlush,
+        MintBreeze,
         SepiaPaper,
         ForestDark,
         SlateDark,
@@ -38,6 +41,8 @@ namespace LinkStudio.UI.State
         // 应用运行日志（Serilog 诊断与故障记录，独立于串口收发数据日志）
         public bool AutoSaveAppLogOnStartup { get; set; } = true;
         public string AppLogDirectory { get; set; } = AppsSettings.DefaultAppLogRelativePath;
+        public bool AutoCleanupAppLogs { get; set; }
+        public int AppLogRetentionDays { get; set; } = LogRetentionCleaner.DefaultRetentionDays;
 
         public string GetResolvedAppLogDirectory() =>
             AppsSettings.ResolvePortablePath(AppLogDirectory, AppsSettings.DefaultAppLogRelativePath);
@@ -92,6 +97,8 @@ namespace LinkStudio.UI.State
         public bool AutoSaveSerialLogOnOpen { get; set; }
         public string SerialLogDirectory { get; set; } = AppsSettings.DefaultSerialLogRelativePath;
         public string SerialLogFormat { get; set; } = ".log";
+        public bool AutoCleanupSerialLogs { get; set; }
+        public int SerialLogRetentionDays { get; set; } = LogRetentionCleaner.DefaultRetentionDays;
 
         public string GetResolvedSerialLogDirectory() =>
             AppsSettings.ResolvePortablePath(SerialLogDirectory, AppsSettings.DefaultSerialLogRelativePath);
@@ -135,6 +142,9 @@ namespace LinkStudio.UI.State
             AppTheme.WarmPaper => "warm",
             AppTheme.SageEye => "sage",
             AppTheme.MistBlue => "mist",
+            AppTheme.LavenderMist => "lavender",
+            AppTheme.SakuraBlush => "sakura",
+            AppTheme.MintBreeze => "mint",
             AppTheme.SepiaPaper => "sepia",
             AppTheme.ForestDark => "forest",
             AppTheme.SlateDark => "slate",
@@ -185,6 +195,11 @@ namespace LinkStudio.UI.State
                 Studio.AppLogDirectory = source.Studio.AppLogDirectory;
             }
 
+            Studio.AutoCleanupAppLogs = source.Studio.AutoCleanupAppLogs;
+            Studio.AppLogRetentionDays = source.Studio.AppLogRetentionDays >= 1
+                ? source.Studio.AppLogRetentionDays
+                : LogRetentionCleaner.DefaultRetentionDays;
+
             Studio.WindowWidth = source.Studio.WindowWidth;
             Studio.WindowHeight = source.Studio.WindowHeight;
             Studio.WindowLeft = source.Studio.WindowLeft;
@@ -225,6 +240,10 @@ namespace LinkStudio.UI.State
             }
 
             Serial.SerialLogFormat = source.Receive.SerialLogFormat is ".bin" ? ".bin" : ".log";
+            Serial.AutoCleanupSerialLogs = source.Receive.AutoCleanupSerialLogs;
+            Serial.SerialLogRetentionDays = source.Receive.SerialLogRetentionDays >= 1
+                ? source.Receive.SerialLogRetentionDays
+                : LogRetentionCleaner.DefaultRetentionDays;
 
             Serial.SendAsHex = source.Send.IsHex;
             Serial.AppendCr = source.Send.AppendCr;
@@ -255,6 +274,8 @@ namespace LinkStudio.UI.State
                     Theme = Studio.Theme.ToString(),
                     AutoSaveAppLogOnStartup = Studio.AutoSaveAppLogOnStartup,
                     AppLogDirectory = Studio.AppLogDirectory,
+                    AutoCleanupAppLogs = Studio.AutoCleanupAppLogs,
+                    AppLogRetentionDays = Studio.AppLogRetentionDays,
                     WindowWidth = Studio.WindowWidth,
                     WindowHeight = Studio.WindowHeight,
                     WindowLeft = Studio.WindowLeft,
@@ -287,7 +308,9 @@ namespace LinkStudio.UI.State
                     MaxDisplayLines = Serial.MaxDisplayLines,
                     AutoSaveSerialLogOnOpen = Serial.AutoSaveSerialLogOnOpen,
                     SerialLogDirectory = Serial.SerialLogDirectory,
-                    SerialLogFormat = Serial.SerialLogFormat
+                    SerialLogFormat = Serial.SerialLogFormat,
+                    AutoCleanupSerialLogs = Serial.AutoCleanupSerialLogs,
+                    SerialLogRetentionDays = Serial.SerialLogRetentionDays
                 },
                 Send = new SendConfig
                 {

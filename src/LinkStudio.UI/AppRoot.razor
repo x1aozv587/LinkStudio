@@ -296,9 +296,39 @@
 
         _settingsLoaded = true;
         ApplyAppLoggingIfChanged(force: true);
+        RunStartupLogRetentionCleanup();
         _settings.NotifyChanged();
 
         await WorkspaceState.EnsureLoadedAsync();
+    }
+
+    private void RunStartupLogRetentionCleanup()
+    {
+        var cleanupApp = _settings.Studio.AutoCleanupAppLogs;
+        var appDir = _settings.Studio.GetResolvedAppLogDirectory();
+        var appDays = _settings.Studio.AppLogRetentionDays;
+
+        var cleanupSerial = _settings.Serial.AutoCleanupSerialLogs;
+        var serialDir = _settings.Serial.GetResolvedSerialLogDirectory();
+        var serialDays = _settings.Serial.SerialLogRetentionDays;
+
+        if (!cleanupApp && !cleanupSerial)
+        {
+            return;
+        }
+
+        _ = Task.Run(() =>
+        {
+            if (cleanupApp)
+            {
+                LogRetentionCleaner.CleanupExpiredAppLogs(appDir, appDays);
+            }
+
+            if (cleanupSerial)
+            {
+                LogRetentionCleaner.CleanupExpiredSerialLogs(serialDir, serialDays);
+            }
+        });
     }
 
     private void SelectBuiltInPage(AppPage page)
