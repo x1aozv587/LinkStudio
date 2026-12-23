@@ -33,7 +33,7 @@
         </header>
 
         <!-- 可直接原地编辑的多条过滤规则列表 -->
-        <section class="ls-filter-rules-area" aria-label="过滤规则列表">
+        <section class="ls-filter-rules-area @(_rulesExpanded ? "is-expanded" : (_rules.Count > 3 ? "is-collapsed" : string.Empty))" aria-label="过滤规则列表">
             @if (_rules.Count == 0)
             {
                 <div class="ls-rules-empty">
@@ -50,6 +50,8 @@
                         && !TerminalFilterEngine.TryValidateRule(rule.Pattern, rule.IsRegex, rule.MatchCase, out var err)
                         ? err
                         : null;
+                    var ruleHits = GetRuleMatchCount(rule.Id);
+                    var rulePos = GetRuleActivePosition(rule.Id);
 
                     <div class="ls-rule-editor-row @(rule.IsEnabled ? string.Empty : "is-disabled")">
                         <label class="ls-switch ls-switch-sm" title="@(rule.IsEnabled ? "已启用" : "已暂停")">
@@ -97,6 +99,32 @@
                             .*
                         </button>
 
+                        <div class="ls-rule-nav" role="group" aria-label="该规则命中跳转">
+                            <span class="ls-rule-hit-count ls-mono" title="该规则命中条数">
+                                @(rulePos > 0 ? $"{rulePos}/{ruleHits}" : $"{ruleHits}")
+                            </span>
+                            <button type="button"
+                                    class="ls-icon-btn ls-icon-btn-xs"
+                                    title="跳转到该规则的上一条命中"
+                                    aria-label="该规则上一条命中"
+                                    disabled="@(ruleHits == 0)"
+                                    @onclick="() => JumpRuleMatchAsync(rule.Id, -1)">
+                                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                                    <polyline points="18 15 12 9 6 15" />
+                                </svg>
+                            </button>
+                            <button type="button"
+                                    class="ls-icon-btn ls-icon-btn-xs"
+                                    title="跳转到该规则的下一条命中"
+                                    aria-label="该规则下一条命中"
+                                    disabled="@(ruleHits == 0)"
+                                    @onclick="() => JumpRuleMatchAsync(rule.Id, 1)">
+                                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                                    <polyline points="6 9 12 15 18 9" />
+                                </svg>
+                            </button>
+                        </div>
+
                         <button type="button"
                                 class="ls-icon-btn"
                                 title="删除该规则"
@@ -108,6 +136,22 @@
                 }
             }
         </section>
+
+        @if (_rules.Count > 3)
+        {
+            <button type="button"
+                    class="ls-filter-rules-toggle"
+                    @onclick="() => _rulesExpanded = !_rulesExpanded">
+                @if (_rulesExpanded)
+                {
+                    <span>▴ 收起规则（共 @_rules.Count 条）</span>
+                }
+                else
+                {
+                    <span>▾ 展开全部规则（共 @_rules.Count 条，还有 @(_rules.Count - 3) 条未显示）</span>
+                }
+            </button>
+        }
 
         <!-- 搜索结果快捷工具栏：紧贴搜索栏下方左侧，所有按钮位置固定，计数置右不推挤按钮 -->
         <div class="ls-filter-result-toolbar" role="toolbar" aria-label="命中结果操作">
@@ -264,6 +308,9 @@
     private IReadOnlyList<CompiledFilterRule> _compiledRules = [];
     private readonly List<TerminalLogEntry> _matchedEntries = [];
     private readonly HashSet<long> _matchedEntryIds = [];
+    private readonly Dictionary<Guid, List<int>> _ruleMatchIndices = [];
+    private readonly Dictionary<Guid, int> _ruleActiveCursor = [];
+    private bool _rulesExpanded;
     private long _lastScannedEntryId;
     private long _clearedUpToEntryId;
     private int _activeMatchIndex = -1;
@@ -439,13 +486,9 @@
                 ScanIncomingEntries();
                 var nextLastId = _matchedEntries.Count > 0 ? _matchedEntries[^1].EntryId : 0L;
 
-                // 用户上翻定格阅读时，后台静默捕获新命中但不重绘 DOM，保证滚动与点击完全稳定。
-                if (_userScrolledUp)
-                {
-                    return;
-                }
-
-                if (nextLastId > prevLastId && Settings.Serial.AutoScroll)
+                // 仅在未暂停贴底时才自动滚到底部；暂停状态下依然刷新计数与下方新增条目，
+                // 避免界面看似卡死（超过 1000 条渲染上限时由 _frozenWindowStart/End 锁定当前窗口不跳行）。
+                if (!_userScrolledUp && nextLastId > prevLastId && Settings.Serial.AutoScroll)
                 {
                     _pendingScrollToBottom = true;
                 }
@@ -505,10 +548,9 @@
             }
 
             var text = TerminalSessionHub.FormatEntryText(entry, displayMode);
-            if (TerminalFilterEngine.IsMatch(text, _compiledRules))
+            if (TryRecordEntryMatch(entry, text, _compiledRules, _matchedEntries, _matchedEntryIds, _ruleMatchIndices))
             {
-                _matchedEntryIds.Add(entry.EntryId);
-                _matchedEntries.Add(entry);
+                // 已记录到总命中列表与各命中规则索引中。
             }
         }
     }
@@ -523,6 +565,8 @@
 
         _matchedEntries.Clear();
         _matchedEntryIds.Clear();
+        _ruleMatchIndices.Clear();
+        _ruleActiveCursor.Clear();
         _activeMatchIndex = -1;
         _frozenWindowStart = -1;
         _frozenWindowEnd = -1;
@@ -548,18 +592,58 @@
             }
 
             var text = TerminalSessionHub.FormatEntryText(entry, displayMode);
-            if (TerminalFilterEngine.IsMatch(text, _compiledRules))
-            {
-                _matchedEntryIds.Add(entry.EntryId);
-                _matchedEntries.Add(entry);
-            }
+            TryRecordEntryMatch(entry, text, _compiledRules, _matchedEntries, _matchedEntryIds, _ruleMatchIndices);
         }
+    }
+
+    private static bool TryRecordEntryMatch(
+        TerminalLogEntry entry,
+        string text,
+        IReadOnlyList<CompiledFilterRule> compiledRules,
+        List<TerminalLogEntry> matchedEntries,
+        HashSet<long> matchedEntryIds,
+        Dictionary<Guid, List<int>> ruleMatchIndices)
+    {
+        if (compiledRules.Count == 0 || string.IsNullOrEmpty(text))
+        {
+            return false;
+        }
+
+        var nextIndex = matchedEntries.Count;
+        var matchedAny = false;
+        for (var r = 0; r < compiledRules.Count; r++)
+        {
+            var compiled = compiledRules[r];
+            if (!TerminalFilterEngine.IsMatch(text, compiled))
+            {
+                continue;
+            }
+
+            matchedAny = true;
+            if (!ruleMatchIndices.TryGetValue(compiled.Rule.Id, out var indices))
+            {
+                indices = [];
+                ruleMatchIndices[compiled.Rule.Id] = indices;
+            }
+
+            indices.Add(nextIndex);
+        }
+
+        if (matchedAny)
+        {
+            matchedEntryIds.Add(entry.EntryId);
+            matchedEntries.Add(entry);
+        }
+
+        return matchedAny;
     }
 
     private void ClearLocalMatches()
     {
         _matchedEntries.Clear();
         _matchedEntryIds.Clear();
+        _ruleMatchIndices.Clear();
+        _ruleActiveCursor.Clear();
         _activeMatchIndex = -1;
         _frozenWindowStart = -1;
         _frozenWindowEnd = -1;
@@ -570,13 +654,61 @@
     private void ClearLocalRules()
     {
         _rules.Clear();
+        _rulesExpanded = false;
         RebuildRulesAndRescan();
     }
 
     private void RemoveLocalRule(Guid id)
     {
         _rules.RemoveAll(r => r.Id == id);
+        if (_rules.Count <= 3)
+        {
+            _rulesExpanded = false;
+        }
+
         RebuildRulesAndRescan();
+    }
+
+    private int GetRuleMatchCount(Guid ruleId)
+    {
+        return _ruleMatchIndices.TryGetValue(ruleId, out var indices) ? indices.Count : 0;
+    }
+
+    private int GetRuleActivePosition(Guid ruleId)
+    {
+        if (_activeMatchIndex < 0 || !_ruleMatchIndices.TryGetValue(ruleId, out var indices) || indices.Count == 0)
+        {
+            return 0;
+        }
+
+        var pos = indices.BinarySearch(_activeMatchIndex);
+        return pos >= 0 ? pos + 1 : 0;
+    }
+
+    private Task JumpRuleMatchAsync(Guid ruleId, int delta)
+    {
+        if (!_ruleMatchIndices.TryGetValue(ruleId, out var indices) || indices.Count == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        int nextCursor;
+        var currentPos = _activeMatchIndex >= 0 ? indices.BinarySearch(_activeMatchIndex) : -1;
+        if (currentPos >= 0)
+        {
+            nextCursor = (currentPos + delta + indices.Count) % indices.Count;
+        }
+        else if (_ruleActiveCursor.TryGetValue(ruleId, out var saved) && saved >= 0 && saved < indices.Count)
+        {
+            nextCursor = (saved + delta + indices.Count) % indices.Count;
+        }
+        else
+        {
+            nextCursor = delta > 0 ? 0 : indices.Count - 1;
+        }
+
+        _ruleActiveCursor[ruleId] = nextCursor;
+        return FocusMatchAsync(indices[nextCursor], scrollSearchViewport: true);
     }
 
     private Task JumpPrevMatchAsync()
@@ -638,6 +770,11 @@
     {
         var color = TerminalSessionHub.FilterColors[_rules.Count % TerminalSessionHub.FilterColors.Length];
         _rules.Add(new TerminalFilterRule { ColorKey = color, IsEnabled = true });
+        if (_rules.Count > 3)
+        {
+            _rulesExpanded = true;
+        }
+
         RebuildRulesAndRescan();
     }
 
@@ -714,14 +851,15 @@
             var displayMode = Settings.Serial.DisplayMode;
 
             // 全量历史（最多 20 万条）扫描放到后台线程执行，绝不阻塞 WPF 主 UI 线程。
-            var (matched, matchedIds, maxId) = await Task.Run(() =>
+            var (matched, matchedIds, ruleIndices, maxId) = await Task.Run(() =>
             {
                 var list = new List<TerminalLogEntry>();
                 var ids = new HashSet<long>();
+                var perRule = new Dictionary<Guid, List<int>>();
                 var lastId = clearedUpTo;
                 if (compiled.Count == 0)
                 {
-                    return (list, ids, lastId);
+                    return (list, ids, perRule, lastId);
                 }
 
                 var entries = SessionHub.GetEntriesSnapshot();
@@ -740,14 +878,10 @@
                     }
 
                     var text = TerminalSessionHub.FormatEntryText(entry, displayMode);
-                    if (TerminalFilterEngine.IsMatch(text, compiled))
-                    {
-                        ids.Add(entry.EntryId);
-                        list.Add(entry);
-                    }
+                    TryRecordEntryMatch(entry, text, compiled, list, ids, perRule);
                 }
 
-                return (list, ids, lastId);
+                return (list, ids, perRule, lastId);
             }, ct);
 
             await InvokeAsync(() =>
@@ -766,6 +900,14 @@
                 {
                     _matchedEntryIds.Add(id);
                 }
+
+                _ruleMatchIndices.Clear();
+                foreach (var kv in ruleIndices)
+                {
+                    _ruleMatchIndices[kv.Key] = kv.Value;
+                }
+
+                _ruleActiveCursor.Clear();
 
                 if (maxId > _lastScannedEntryId)
                 {

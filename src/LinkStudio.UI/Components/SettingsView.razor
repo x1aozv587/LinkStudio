@@ -30,7 +30,7 @@
             <section class="ls-settings-section" data-settings-section="appearance">
                 <div class="ls-section-head">
                     <h3>外观与主题</h3>
-                    <p>提供亮色、清淡护眼与柔和暗色共 8 套主题，点击卡片立即切换并同步窗口标题栏配色。</p>
+                    <p>提供亮色、淡色系、清淡护眼与柔和暗色共 11 套主题，点击卡片立即切换并同步窗口标题栏配色。</p>
                 </div>
 
                 <div class="ls-theme-grid">
@@ -96,6 +96,36 @@
                             </button>
                         </div>
                     </div>
+
+                    <div class="ls-setting-row">
+                        <div class="ls-setting-info">
+                            <span class="ls-setting-title">自动清理过期应用日志</span>
+                            <span class="ls-setting-desc">开启后仅清理应用日志目录中超过保留天数的 app-*.log 文件，不影响串口日志。</span>
+                        </div>
+                        <label class="ls-switch">
+                            <input type="checkbox"
+                                   checked="@Settings.Studio.AutoCleanupAppLogs"
+                                   @onchange="OnAutoCleanupAppLogsChanged" />
+                            <span class="ls-switch-track"></span>
+                        </label>
+                    </div>
+
+                    @if (Settings.Studio.AutoCleanupAppLogs)
+                    {
+                        <div class="ls-setting-row">
+                            <div class="ls-setting-info">
+                                <span class="ls-setting-title">应用日志保留天数</span>
+                                <span class="ls-setting-desc">应用启动时及修改设置后在后台自动清理更早的历史运行日志。</span>
+                            </div>
+                            <LinkSelect TValue="int"
+                                        Options="_retentionDayOptions"
+                                        Value="Settings.Studio.AppLogRetentionDays"
+                                        ValueChanged="OnAppLogRetentionDaysChanged"
+                                        CssClass="ls-drawer-control"
+                                        OpenUpward="true"
+                                        AriaLabel="应用日志保留天数" />
+                        </div>
+                    }
                 </div>
             </section>
         </div>
@@ -128,6 +158,9 @@
         new(AppTheme.WarmPaper, "柔雾暖纸", "低蓝光米白，柔和耐看", "#F7F3EA", "#FBF9F4", "#E4DDD0", "#C26D2D", "#2E2A25", "#2F7D57"),
         new(AppTheme.SageEye, "豆沙护眼绿", "经典浅青绿，久看日志不累", "#EEF4EF", "#F7FBF8", "#D1E0D4", "#1F7A54", "#1E2E24", "#15803D"),
         new(AppTheme.MistBlue, "晴空薄雾", "清淡冰川雾蓝，通透不刺白", "#EFF4F9", "#F8FBFD", "#D4E1EC", "#0284C7", "#1B2A3A", "#0D9488"),
+        new(AppTheme.LavenderMist, "熏衣草淡紫", "低饱和柔雾浅紫，清雅耐看", "#F4F1FA", "#FAF8FE", "#DDD4EC", "#7C3AED", "#251E36", "#0D9488"),
+        new(AppTheme.SakuraBlush, "樱雾淡粉", "柔和浅樱桃粉，温润不刺眼", "#FAF2F5", "#FFF9FB", "#EAD5DD", "#DB2777", "#331F28", "#0F766E"),
+        new(AppTheme.MintBreeze, "薄荷微风", "清透浅薄荷青，轻盈清爽", "#EEF7F5", "#F7FCFB", "#CCE3DD", "#0D9488", "#1A2F2B", "#059669"),
         new(AppTheme.SepiaPaper, "阅读纸感", "深暖护眼纸色，强效柔光", "#F1EADC", "#F7F2E7", "#DDD1BC", "#B45309", "#342B22", "#3F7A4D"),
         new(AppTheme.ForestDark, "森暗护眼", "低对比柔炭绿暗，夜间舒适", "#22282B", "#2A3236", "#3A454B", "#68B89A", "#DCE5E0", "#7BC99F"),
         new(AppTheme.SlateDark, "暮色石板", "柔和灰蓝暗色，克制耐看", "#161A22", "#202632", "#2D3647", "#60A5FA", "#E2E8F0", "#34D399"),
@@ -223,6 +256,46 @@
     {
         Settings.Studio.Theme = theme;
         Settings.NotifyChanged();
+    }
+
+    private static readonly IReadOnlyList<LinkSelect<int>.SelectOption> _retentionDayOptions =
+    [
+        new(3, "保留 3 天"),
+        new(7, "保留 7 天"),
+        new(14, "保留 14 天"),
+        new(30, "保留 30 天")
+    ];
+
+    private void OnAutoCleanupAppLogsChanged(ChangeEventArgs e)
+    {
+        if (e.Value is not bool enabled)
+        {
+            return;
+        }
+
+        Settings.Studio.AutoCleanupAppLogs = enabled;
+        Settings.NotifyChanged();
+        if (enabled)
+        {
+            TriggerAppLogCleanup();
+        }
+    }
+
+    private void OnAppLogRetentionDaysChanged(int days)
+    {
+        Settings.Studio.AppLogRetentionDays = days;
+        Settings.NotifyChanged();
+        if (Settings.Studio.AutoCleanupAppLogs)
+        {
+            TriggerAppLogCleanup();
+        }
+    }
+
+    private void TriggerAppLogCleanup()
+    {
+        var dir = Settings.Studio.GetResolvedAppLogDirectory();
+        var days = Settings.Studio.AppLogRetentionDays;
+        _ = Task.Run(() => LinkStudio.Core.Services.LogRetentionCleaner.CleanupExpiredAppLogs(dir, days));
     }
 
     private void UpdateBool(Action<bool> setter, ChangeEventArgs e)

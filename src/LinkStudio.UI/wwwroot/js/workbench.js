@@ -39,6 +39,7 @@ export function attachAutoScrollWatcher(element, dotNetRef) {
     let lastNearBottom = true;
     let userScrollUpIntentUntil = 0;
     let lastWheelResumeAt = 0;
+    let isDraggingSelection = false;
 
     // 只有真实的用户向上交互（滚轮上滑、按住滚动条、方向/翻页键）才允许锁定停止自动滚底，
     // 彻底杜绝高速日志达到行数上限从顶部裁剪 DOM 时，浏览器自动钳位 scrollTop 造成的误停。
@@ -114,12 +115,141 @@ export function attachAutoScrollWatcher(element, dotNetRef) {
         }
     };
 
-    const onMouseDown = (e) => {
-        // 浏览器会在双击的第 2 次 mousedown 就立刻画出蓝色选区；
-        // 仅在 e.detail >= 2 时阻止默认选词，既彻底消除蓝块闪烁，又不影响正常的单击拖拽选中。
-        if (e.detail >= 2) {
-            e.preventDefault();
+    const resolveRowAtY = (rect, contentRight, clampedY) => {
+        const probeX = Math.min(contentRight - 8, rect.left + 24);
+        const hit = document.elementFromPoint(probeX, clampedY);
+        const row = hit?.closest?.(".ls-log-row");
+        if (row && element.contains(row)) {
+            return row;
         }
+
+        // 若落在空白区（如日志不足一屏时的下方空白），回退到首行或末行。
+        const rows = element.querySelectorAll(".ls-log-row");
+        if (rows.length === 0) {
+            return null;
+        }
+
+        const firstRect = rows[0].getBoundingClientRect();
+        if (clampedY <= firstRect.top) {
+            return rows[0];
+        }
+
+        return rows[rows.length - 1];
+    };
+
+    const resolveSelectionPoint = (clientX, clientY) => {
+        const rect = element.getBoundingClientRect();
+        const contentRight = rect.left + element.clientWidth;
+        const clampedY = Math.max(rect.top + 6, Math.min(rect.bottom - 6, clientY));
+
+        if (clientX < rect.left + 18) {
+            // 光标在左侧栏或左内边距外：钉在当前垂直行高的行首。
+            const row = resolveRowAtY(rect, contentRight, clampedY);
+            return row ? { node: row, offset: 0 } : null;
+        }
+
+        if (clientX > contentRight - 4) {
+            // 光标在右侧滚动条或窗口右外：钉在当前垂直行高的行尾。
+            const row = resolveRowAtY(rect, contentRight, clampedY);
+            return row ? { node: row, offset: row.childNodes.length } : null;
+        }
+
+        if (document.caretRangeFromPoint) {
+            const clampedX = Math.max(rect.left + 18, Math.min(contentRight - 4, clientX));
+            const range = document.caretRangeFromPoint(clampedX, clampedY);
+            if (range && element.contains(range.startContainer) && range.startContainer !== element) {
+                return { node: range.startContainer, offset: range.startOffset };
+            }
+        }
+
+        const fallbackRow = resolveRowAtY(rect, contentRight, clampedY);
+        return fallbackRow ? { node: fallbackRow, offset: fallbackRow.childNodes.length } : null;
+    };
+
+    const onMouseDown = (e) => {
+        if (e.button !== 0) {
+            return;
+        }
+
+        const rect = element.getBoundingClientRect();
+        const contentRight = rect.left + element.clientWidth;
+        // 点击在右侧原生滚动条上时完全交由浏览器处理。
+        if (e.clientX > contentRight) {
+            return;
+        }
+
+        // 在 mousedown 阶段接管文本拖选，彻底禁用 Chromium 原生 SelectionController：
+        // 避免拖入 DOM 顺序靠前的左侧栏时被浏览器原生跳选到第 1 行（彻底根除闪烁与松手回跳）。
+        e.preventDefault();
+        element.focus({ preventScroll: true });
+
+        // 双击由 Blazor @ondblclick 复制整行，不产生蓝色选区闪烁。
+        if (e.detail >= 2) {
+            isDraggingSelection = false;
+            return;
+        }
+
+        const selection = window.getSelection();
+        if (!selection) {
+            return;
+        }
+
+        const point = resolveSelectionPoint(e.clientX, e.clientY);
+        if (!point) {
+            selection.removeAllRanges();
+            return;
+        }
+
+        try {
+            if (e.shiftKey && selection.anchorNode && element.contains(selection.anchorNode)) {
+                selection.extend(point.node, point.offset);
+            } else {
+                selection.collapse(point.node, point.offset);
+            }
+            isDraggingSelection = true;
+        } catch {
+            isDraggingSelection = false;
+        }
+    };
+
+    const onWindowMouseMove = (e) => {
+        if (!isDraggingSelection) {
+            return;
+        }
+
+        if ((e.buttons & 1) === 0) {
+            isDraggingSelection = false;
+            return;
+        }
+
+        const selection = window.getSelection();
+        if (!selection || !selection.anchorNode || !element.contains(selection.anchorNode)) {
+            isDraggingSelection = false;
+            return;
+        }
+
+        const rect = element.getBoundingClientRect();
+        if (e.clientY < rect.top) {
+            markUserScrollUpIntent();
+            element.scrollTop = Math.max(0, element.scrollTop - 18);
+        } else if (e.clientY > rect.bottom) {
+            element.scrollTop = Math.min(element.scrollHeight, element.scrollTop + 18);
+        }
+
+        const point = resolveSelectionPoint(e.clientX, e.clientY);
+        if (!point) {
+            return;
+        }
+
+        try {
+            selection.extend(point.node, point.offset);
+        } catch {
+            // 忽略极端 DOM 刷新瞬间导致的选区扩展异常。
+        }
+    };
+
+    const onWindowMouseUp = () => {
+        isDraggingSelection = false;
     };
 
     const formatRowFragmentLine = (container) => {
@@ -174,6 +304,8 @@ export function attachAutoScrollWatcher(element, dotNetRef) {
     element.addEventListener("keydown", onKeyDown);
     element.addEventListener("mousedown", onMouseDown);
     element.addEventListener("copy", onCopy);
+    window.addEventListener("mousemove", onWindowMouseMove, true);
+    window.addEventListener("mouseup", onWindowMouseUp, true);
 
     return {
         dispose() {
@@ -183,6 +315,8 @@ export function attachAutoScrollWatcher(element, dotNetRef) {
             element.removeEventListener("keydown", onKeyDown);
             element.removeEventListener("mousedown", onMouseDown);
             element.removeEventListener("copy", onCopy);
+            window.removeEventListener("mousemove", onWindowMouseMove, true);
+            window.removeEventListener("mouseup", onWindowMouseUp, true);
         }
     };
 }
