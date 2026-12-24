@@ -239,9 +239,41 @@
                                 </label>
                             }
                         </div>
+
+                        @{
+                            var boundKeys = GetBoundProtocolKeys(sec);
+                        }
+                        @if (boundKeys.Count > 0)
+                        {
+                            <div class="ls-cf-key-hints">
+                                <span class="ls-cf-key-hints-label">当前协议可用键名（点击可填入 READ 固定字段）：</span>
+                                <div class="ls-cf-key-chip-list">
+                                    @foreach (var item in boundKeys)
+                                    {
+                                        var keyStr = item.Key;
+                                        <button type="button"
+                                                class="ls-cf-key-chip ls-mono"
+                                                title="@($"{item.Key} · {item.Label}（点击追加到 READ 固定查询字段）")"
+                                                @onclick="() => AppendKeyHintToReadStepAsync(sec, keyStr)">
+                                            @item.Key
+                                            @if (!string.IsNullOrWhiteSpace(item.Label) && !string.Equals(item.Label, item.Key, StringComparison.OrdinalIgnoreCase))
+                                            {
+                                                <span class="ls-cf-key-chip-sub">@item.Label</span>
+                                            }
+                                        </button>
+                                    }
+                                </div>
+                            </div>
+                        }
                     </div>
 
                     <!-- 字段列表 -->
+                    <datalist id="@($"cf-keys-{sec.Id}")">
+                        @foreach (var item in GetBoundProtocolKeys(sec))
+                        {
+                            <option value="@item.Key">@item.Label</option>
+                        }
+                    </datalist>
                     <div class="ls-bt-sublist">
                         <div class="ls-bt-sublist-head">
                             <span>字段控件（@sec.Fields.Count 个）</span>
@@ -263,6 +295,7 @@
                                                @oninput="e => MutateAsync(() => field.Label = e.Value?.ToString() ?? string.Empty)" />
                                         <input class="ls-input ls-sm-input ls-mono"
                                                type="text"
+                                               list="@($"cf-keys-{sec.Id}")"
                                                placeholder="协议字段 Key"
                                                value="@field.FieldKey"
                                                @oninput="e => MutateAsync(() => field.FieldKey = e.Value?.ToString() ?? string.Empty)" />
@@ -613,6 +646,140 @@
         }
 
         return list;
+    }
+
+    private sealed record ProtocolKeyHint(string Key, string Label);
+
+    private List<ProtocolKeyHint> GetBoundProtocolKeys(ConfigFormSection sec)
+    {
+        var ruleIds = new HashSet<string>(StringComparer.Ordinal);
+        if (sec.ReadAction?.Steps.FirstOrDefault()?.ProtocolRuleId is { Length: > 0 } readId)
+        {
+            ruleIds.Add(readId);
+        }
+
+        if (sec.WriteAction?.Steps.FirstOrDefault()?.ProtocolRuleId is { Length: > 0 } writeId)
+        {
+            ruleIds.Add(writeId);
+        }
+
+        var result = new List<ProtocolKeyHint>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var ruleId in ruleIds)
+        {
+            var rule = ProtocolRules.FirstOrDefault(r => string.Equals(r.Id, ruleId, StringComparison.Ordinal));
+            if (rule is null)
+            {
+                continue;
+            }
+
+            if (rule.Kind == CustomProtocolKind.BinaryFrame && rule.BinaryNodes is { Count: > 0 })
+            {
+                CollectBinaryKeys(rule.BinaryNodes, string.Empty, result, seen);
+            }
+            else if (rule.Kind == CustomProtocolKind.TextDelimited && rule.TextColumns is { Count: > 0 })
+            {
+                foreach (var col in rule.TextColumns)
+                {
+                    if (!string.IsNullOrWhiteSpace(col.Key) && seen.Add(col.Key))
+                    {
+                        result.Add(new ProtocolKeyHint(col.Key, col.Key));
+                    }
+                }
+            }
+        }
+
+        return result;
+    }
+
+    private static void CollectBinaryKeys(
+        IReadOnlyList<BinaryNode> nodes,
+        string prefix,
+        List<ProtocolKeyHint> result,
+        HashSet<string> seen)
+    {
+        foreach (var node in nodes)
+        {
+            if (node.Kind is BinaryNodeKind.Const or BinaryNodeKind.Length or BinaryNodeKind.Checksum)
+            {
+                continue;
+            }
+
+            var fullKey = string.IsNullOrWhiteSpace(node.Key)
+                ? string.Empty
+                : (string.IsNullOrWhiteSpace(prefix) ? node.Key : $"{prefix}.{node.Key}");
+
+            switch (node.Kind)
+            {
+                case BinaryNodeKind.Scalar:
+                case BinaryNodeKind.Bytes:
+                    if (!string.IsNullOrWhiteSpace(fullKey) && seen.Add(fullKey))
+                    {
+                        result.Add(new ProtocolKeyHint(fullKey, string.IsNullOrWhiteSpace(node.Name) ? node.Key : node.Name));
+                    }
+                    break;
+
+                case BinaryNodeKind.BitGroup:
+                    foreach (var bit in node.Bits)
+                    {
+                        var bitKey = string.IsNullOrWhiteSpace(prefix) ? bit.Key : $"{prefix}.{bit.Key}";
+                        if (!string.IsNullOrWhiteSpace(bitKey) && seen.Add(bitKey))
+                        {
+                            result.Add(new ProtocolKeyHint(bitKey, string.IsNullOrWhiteSpace(bit.Name) ? bit.Key : bit.Name));
+                        }
+                    }
+                    break;
+
+                case BinaryNodeKind.Struct:
+                    CollectBinaryKeys(node.Children, prefix, result, seen);
+                    break;
+
+                case BinaryNodeKind.Switch:
+                    foreach (var c in node.Cases)
+                    {
+                        CollectBinaryKeys(c.Children, prefix, result, seen);
+                    }
+                    CollectBinaryKeys(node.DefaultChildren, prefix, result, seen);
+                    break;
+
+                case BinaryNodeKind.Repeat:
+                    var repeatPrefix = node.IndexRepeatKeys && !string.IsNullOrWhiteSpace(fullKey)
+                        ? $"{fullKey}[0]"
+                        : prefix;
+                    CollectBinaryKeys(node.Children, repeatPrefix, result, seen);
+                    break;
+            }
+        }
+    }
+
+    private Task AppendKeyHintToReadStepAsync(ConfigFormSection sec, string key)
+    {
+        var readStep = sec.ReadAction?.Steps.FirstOrDefault();
+        if (readStep is not null && !string.IsNullOrEmpty(readStep.ProtocolRuleId))
+        {
+            return MutateAsync(() =>
+            {
+                if (!readStep.FixedFieldValues.ContainsKey(key))
+                {
+                    readStep.FixedFieldValues[key] = "0";
+                }
+            });
+        }
+
+        var writeStep = sec.WriteAction?.Steps.FirstOrDefault();
+        if (writeStep is not null && !string.IsNullOrEmpty(writeStep.ProtocolRuleId))
+        {
+            return MutateAsync(() =>
+            {
+                if (!writeStep.FixedFieldValues.ContainsKey(key))
+                {
+                    writeStep.FixedFieldValues[key] = "0";
+                }
+            });
+        }
+
+        return Task.CompletedTask;
     }
 
     private static string FormatLayoutBrief(ConfigFormSection sec) => sec.Layout switch

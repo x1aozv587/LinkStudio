@@ -5,6 +5,7 @@
         xmlns:blazor="clr-namespace:Microsoft.AspNetCore.Components.WebView.Wpf;assembly=Microsoft.AspNetCore.Components.WebView.Wpf"
         xmlns:ui="clr-namespace:LinkStudio.UI;assembly=LinkStudio.UI"
         Title="LinkStudio"
+        Icon="pack://application:,,,/Assets/linkstudio.ico"
         Width="1280"
         Height="800"
         MinWidth="960"
@@ -93,13 +94,13 @@
                     <!-- 左侧：品牌小标 + 名称 + 置顶开关 + 版本号 -->
                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
                         <Border x:Name="BrandBadge"
-                                Width="18"
+                                Width="30"
                                 Height="18"
                                 CornerRadius="5"
                                 Background="{DynamicResource TitleBarAccent}"
                                 Margin="0,0,8,0">
-                            <TextBlock Text="LS"
-                                       FontSize="9"
+                            <TextBlock Text="Link"
+                                       FontSize="9.5"
                                        FontWeight="Bold"
                                        Foreground="#FFFFFF"
                                        HorizontalAlignment="Center"

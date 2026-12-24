@@ -119,12 +119,24 @@
         @if (FindActiveContainerNode() is { } activeContainer)
         {
             var childLayout = ComputeLayoutFor(activeContainer.Children);
+            var breadcrumb = GetContainerBreadcrumb(activeContainer.Id);
             <div class="ls-bt-child-strip-wrap">
                 <div class="ls-bt-bit-ruler-head">
-                    <span>
-                        子结构构成（
-                        <button type="button" class="ls-bt-crumb-link" title="回到父节点属性" @onclick="() => SelectNodeAndRevealInTreeAsync(activeContainer.Id)">@GetNodeTitle(activeContainer)</button>
-                        · @activeContainer.Children.Count 个子项 · 点击定位树节点 / 拖拽排序）
+                    <span class="ls-bt-crumb-bar">
+                        <span>子结构：</span>
+                        <button type="button" class="ls-bt-crumb-link" title="回到顶层节点" @onclick="SelectTopLevelNodeAsync">顶层</button>
+                        @foreach (var crumb in breadcrumb)
+                        {
+                            var crumbId = crumb.Id;
+                            <span class="ls-bt-crumb-sep">›</span>
+                            <button type="button"
+                                    class="ls-bt-crumb-link @(string.Equals(crumbId, activeContainer.Id, StringComparison.Ordinal) ? "is-current" : string.Empty)"
+                                    title="切换到该层子结构视图"
+                                    @onclick="() => SelectNodeAndRevealInTreeAsync(crumbId)">
+                                @GetNodeTitle(crumb)
+                            </button>
+                        }
+                        <span class="ls-bt-crumb-meta">（@activeContainer.Children.Count 项）</span>
                     </span>
                     <span class="ls-mono">@FormatSizeSummaryFor(activeContainer.Children)</span>
                 </div>
@@ -164,10 +176,20 @@
     </section>
 
     <!-- 2. 中半区：树形大纲 + 当前选中节点属性编辑 -->
-    <div class="ls-bt-workspace" tabindex="-1" @onkeydown="OnWorkspaceKeyDownAsync">
+    <div class="ls-bt-workspace" tabindex="-1">
         <section class="ls-bt-tree-pane" aria-label="协议树形大纲">
             <div class="ls-bt-section-head">
-                <span class="ls-bt-section-title">树形结构大纲（拖拽排序 · 拖到复合/TLV 节点上可嵌套）</span>
+                <span class="ls-bt-section-title">
+                    树形结构大纲（拖拽排序 · Del 删除 · Ctrl+C/V 复制）
+                    @if (!string.IsNullOrEmpty(_shortcutToast))
+                    {
+                        <span class="ls-badge-muted">@_shortcutToast</span>
+                    }
+                </span>
+                <div class="ls-bt-tree-head-actions">
+                    <button type="button" class="ls-btn-subtle ls-btn-xs" title="展开全部容器与分支" @onclick="ExpandAllNodes">展开全部</button>
+                    <button type="button" class="ls-btn-subtle ls-btn-xs" title="收起全部容器与分支" @onclick="CollapseAllNodes">收起全部</button>
+                </div>
             </div>
             <div class="ls-bt-tree-list">
                 @RenderTreeNodes(Nodes, depth: 0)
@@ -291,7 +313,7 @@
                                     <span>枚举映射（每行一条，格式：0=关闭，也兼容逗号分隔）</span>
                                     <textarea class="ls-input ls-bt-enum-area ls-mono"
                                               rows="5"
-                                              placeholder="0=OK&#10;1=WARN&#10;2=ERR"
+                                              placeholder="@("0=OK\n1=WARN\n2=ERR")"
                                               value="@FormatEnumMap(node.EnumMap)"
                                               @onchange="e => MutateNodeAsync(node, n => n.EnumMap = ParseEnumMap(e.Value?.ToString()))"></textarea>
                                 </label>
@@ -365,18 +387,19 @@
                                                 AriaLabel="字节序" />
                                 </div>
                                 <label class="ls-proto-field">
-                                    <span>关联目标节点 Key</span>
+                                    <span>关联目标节点 Key（单个节点，多字段请用复合 Struct 包裹）</span>
                                     <input class="ls-input ls-sm-input ls-mono"
                                            type="text"
-                                           placeholder="如 payload"
+                                           placeholder="填单个节点 Key，如 payload 或 body"
                                            value="@node.TargetNodeKey"
                                            @oninput="e => MutateNodeAsync(node, n => n.TargetNodeKey = e.Value?.ToString())" />
                                 </label>
                                 <label class="ls-proto-field">
-                                    <span>长度修正偏移</span>
+                                    <span>长度修正偏移（线上长度 = 目标长度 + 偏移）</span>
                                     <input class="ls-input ls-sm-input ls-mono"
                                            type="number"
-                                           title="目标字节数 = 长度值 - 修正偏移（纯载荷长度填 0）"
+                                           placeholder="0（如线长多算了 1 字节帧尾填 1）"
+                                           title="线上长度 = 目标长度 + 修正偏移；解码时自动按 目标长度 = 线上长度 - 偏移 还原（纯载荷长度填 0）"
                                            value="@node.LengthAdjustment"
                                            @oninput="e => MutateIntAsync(node, (n, v) => n.LengthAdjustment = v, e)" />
                                 </label>
@@ -1289,14 +1312,187 @@
         StateHasChanged();
     }
 
-    private Task OnWorkspaceKeyDownAsync(KeyboardEventArgs e)
+    private static string? _copiedNodeJson;
+    private string? _shortcutToast;
+
+    [JSInvokable]
+    public Task OnShortcutDeleteAsync()
     {
-        if (string.Equals(e.Key, "Delete", StringComparison.Ordinal) && !string.IsNullOrEmpty(_selectedNodeId))
+        if (string.IsNullOrEmpty(_selectedNodeId))
         {
-            return DeleteNodeByIdAsync(_selectedNodeId);
+            return Task.CompletedTask;
         }
 
+        return DeleteNodeByIdAsync(_selectedNodeId);
+    }
+
+    [JSInvokable]
+    public Task OnShortcutCopyAsync()
+    {
+        var node = SelectedNode;
+        if (node is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        _copiedNodeJson = System.Text.Json.JsonSerializer.Serialize(node);
+        _shortcutToast = $"已复制「{GetNodeTitle(node)}」";
+        StateHasChanged();
         return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public async Task OnShortcutPasteAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_copiedNodeJson))
+        {
+            return;
+        }
+
+        BinaryNode? clone;
+        try
+        {
+            clone = System.Text.Json.JsonSerializer.Deserialize<BinaryNode>(_copiedNodeJson);
+        }
+        catch
+        {
+            return;
+        }
+
+        if (clone is null)
+        {
+            return;
+        }
+
+        RegenerateNodeTreeIds(clone);
+        if (!string.IsNullOrEmpty(_selectedNodeId) &&
+            TryLocateNode(Nodes, _selectedNodeId, out var parentList, out var idx, out _))
+        {
+            parentList.Insert(idx + 1, clone);
+        }
+        else
+        {
+            Nodes.Add(clone);
+        }
+
+        _selectedNodeId = clone.Id;
+        _shortcutToast = $"已粘贴「{GetNodeTitle(clone)}」";
+        await NotifyChangedAsync();
+        StateHasChanged();
+    }
+
+    private static void RegenerateNodeTreeIds(BinaryNode node)
+    {
+        node.Id = Guid.NewGuid().ToString("N")[..8];
+        foreach (var child in node.Children)
+        {
+            RegenerateNodeTreeIds(child);
+        }
+
+        foreach (var c in node.Cases)
+        {
+            foreach (var child in c.Children)
+            {
+                RegenerateNodeTreeIds(child);
+            }
+        }
+
+        foreach (var child in node.DefaultChildren)
+        {
+            RegenerateNodeTreeIds(child);
+        }
+    }
+
+    private void ExpandAllNodes()
+    {
+        _collapsedNodeIds.Clear();
+    }
+
+    private void CollapseAllNodes()
+    {
+        _collapsedNodeIds.Clear();
+        CollectContainerIds(Nodes, _collapsedNodeIds);
+    }
+
+    private static void CollectContainerIds(List<BinaryNode> list, HashSet<string> ids)
+    {
+        foreach (var node in list)
+        {
+            if (node.Kind is BinaryNodeKind.Struct or BinaryNodeKind.Repeat or BinaryNodeKind.Switch or BinaryNodeKind.BitGroup)
+            {
+                ids.Add(node.Id);
+            }
+
+            if (node.Children.Count > 0)
+            {
+                CollectContainerIds(node.Children, ids);
+            }
+
+            foreach (var c in node.Cases)
+            {
+                CollectContainerIds(c.Children, ids);
+            }
+
+            if (node.DefaultChildren.Count > 0)
+            {
+                CollectContainerIds(node.DefaultChildren, ids);
+            }
+        }
+    }
+
+    private List<BinaryNode> GetContainerBreadcrumb(string targetContainerId)
+    {
+        var path = new List<BinaryNode>();
+        TryBuildContainerPath(Nodes, targetContainerId, path);
+        return path;
+    }
+
+    private static bool TryBuildContainerPath(List<BinaryNode> list, string targetId, List<BinaryNode> path)
+    {
+        foreach (var node in list)
+        {
+            var isContainer = node.Kind is BinaryNodeKind.Struct or BinaryNodeKind.Repeat or BinaryNodeKind.Switch;
+            if (isContainer)
+            {
+                path.Add(node);
+            }
+
+            if (string.Equals(node.Id, targetId, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            if (TryBuildContainerPath(node.Children, targetId, path))
+            {
+                return true;
+            }
+
+            foreach (var c in node.Cases)
+            {
+                if (TryBuildContainerPath(c.Children, targetId, path))
+                {
+                    return true;
+                }
+            }
+
+            if (TryBuildContainerPath(node.DefaultChildren, targetId, path))
+            {
+                return true;
+            }
+
+            if (isContainer)
+            {
+                path.RemoveAt(path.Count - 1);
+            }
+        }
+
+        return false;
+    }
+
+    private Task SelectTopLevelNodeAsync()
+    {
+        var first = Nodes.FirstOrDefault();
+        return first is not null ? SelectNodeAndRevealInTreeAsync(first.Id) : Task.CompletedTask;
     }
 
     private Task DeleteNodeByIdAsync(string nodeId)

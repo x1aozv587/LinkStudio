@@ -4,6 +4,7 @@
         xmlns:blazor="clr-namespace:Microsoft.AspNetCore.Components.WebView.Wpf;assembly=Microsoft.AspNetCore.Components.WebView.Wpf"
         xmlns:ui="clr-namespace:LinkStudio.UI;assembly=LinkStudio.UI"
         Title="LinkStudio - 搜索与过滤"
+        Icon="pack://application:,,,/Assets/linkstudio.ico"
         Width="780"
         Height="560"
         MinWidth="520"
