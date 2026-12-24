@@ -757,5 +757,80 @@ namespace LinkStudio.Core.Tests
             Assert.Equal(new byte[] { 0xAA, 0x01, 0x22 }, encMasked.Bytes);
             Assert.True(BinaryTreeCodec.Decode(bitSwitchTree, encMasked.Bytes).Success);
         }
+
+        [Fact]
+        public void Encode_NestedHeaderChecksums_ComputesInnerBeforeOuter()
+        {
+            // 双层嵌套协议：外层校验位于帧头（覆盖 outer_payload），内层校验位于载荷内部（覆盖 inner_body）。
+            // 编码时必须先回填内层 CRC（0x7363 -> 63 73），再计算外层 CRC（0xED36 -> 36 ED）。
+            List<BinaryNode> nestedTree =
+            [
+                new BinaryNode { Key = "outer_head", Kind = BinaryNodeKind.Const, ConstHex = "01" },
+                new BinaryNode
+                {
+                    Key = "outer_crc",
+                    Kind = BinaryNodeKind.Checksum,
+                    ChecksumKind = BinaryChecksumKind.Crc16Xmodem,
+                    ChecksumStartNodeKey = "outer_payload",
+                    ChecksumEndNodeKey = "outer_payload",
+                    IsBigEndian = false
+                },
+                new BinaryNode
+                {
+                    Key = "outer_len",
+                    Kind = BinaryNodeKind.Length,
+                    ScalarType = BinaryScalarType.UInt8,
+                    TargetNodeKey = "outer_payload"
+                },
+                new BinaryNode
+                {
+                    Key = "outer_payload",
+                    Kind = BinaryNodeKind.Struct,
+                    LengthRefKey = "outer_len",
+                    Children =
+                    [
+                        new BinaryNode { Key = "inner_head", Kind = BinaryNodeKind.Const, ConstHex = "AB" },
+                        new BinaryNode { Key = "flag", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt8, DefaultValue = "0" },
+                        new BinaryNode
+                        {
+                            Key = "inner_len",
+                            Kind = BinaryNodeKind.Length,
+                            ScalarType = BinaryScalarType.UInt16,
+                            TargetNodeKey = "inner_body"
+                        },
+                        new BinaryNode
+                        {
+                            Key = "inner_crc",
+                            Kind = BinaryNodeKind.Checksum,
+                            ChecksumKind = BinaryChecksumKind.Crc16Xmodem,
+                            ChecksumStartNodeKey = "inner_body",
+                            ChecksumEndNodeKey = "inner_body",
+                            IsBigEndian = false
+                        },
+                        new BinaryNode { Key = "seq", Kind = BinaryNodeKind.Scalar, ScalarType = BinaryScalarType.UInt16, DefaultValue = "1" },
+                        new BinaryNode
+                        {
+                            Key = "inner_body",
+                            Kind = BinaryNodeKind.Struct,
+                            LengthRefKey = "inner_len",
+                            Children =
+                            [
+                                new BinaryNode { Key = "cmd_payload", Kind = BinaryNodeKind.Const, ConstHex = "02 01 75" }
+                            ]
+                        }
+                    ]
+                }
+            ];
+
+            var encoded = BinaryTreeCodec.Encode(nestedTree);
+            Assert.True(encoded.Success, encoded.ErrorMessage);
+            Assert.Equal(
+                new byte[] { 0x01, 0x36, 0xED, 0x0B, 0xAB, 0x00, 0x03, 0x00, 0x63, 0x73, 0x01, 0x00, 0x02, 0x01, 0x75 },
+                encoded.Bytes);
+
+            var decoded = BinaryTreeCodec.Decode(nestedTree, encoded.Bytes);
+            Assert.True(decoded.Success, decoded.ErrorMessage);
+            Assert.True(decoded.ChecksumValid);
+        }
     }
 }

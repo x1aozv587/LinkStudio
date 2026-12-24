@@ -31,7 +31,7 @@ namespace LinkStudio.Core.Protocols.Custom
             public Dictionary<string, long> WrittenIntValues { get; } = new(StringComparer.OrdinalIgnoreCase);
             public Dictionary<string, (int Start, int Length)> NodeRanges { get; } = new(StringComparer.OrdinalIgnoreCase);
             public List<(BinaryNode Node, int Offset, string ScopePrefix)> PendingLengths { get; } = [];
-            public List<(BinaryNode Node, int Offset)> PendingChecksums { get; } = [];
+            public List<(BinaryNode Node, int Offset, int Depth)> PendingChecksums { get; } = [];
         }
 
         /// <summary>
@@ -369,7 +369,7 @@ namespace LinkStudio.Core.Protocols.Custom
             var values = fieldValues ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var ctx = new EncodeContext();
 
-            if (!EncodeNodeList(nodes, values, string.Empty, ctx, out var error))
+            if (!EncodeNodeList(nodes, values, string.Empty, 0, ctx, out var error))
             {
                 return new ProtocolEncodeResult(false, [], string.Empty, error ?? "编码失败。");
             }
@@ -390,8 +390,9 @@ namespace LinkStudio.Core.Protocols.Custom
                 WriteLengthField(bytes.AsSpan(offset, BinaryNode.GetScalarSize(lenNode.ScalarType)), lenNode, encodedVal);
             }
 
-            // Pass 3: 计算并回填所有 Checksum 节点
-            foreach (var (csNode, offset) in ctx.PendingChecksums)
+            // Pass 3: 按嵌套深度从深到浅（由内向外）计算并回填所有 Checksum 节点，
+            // 确保多层嵌套协议中（即使外层校验位于帧头）先写入内层校验值，再计算外层校验值。
+            foreach (var (csNode, offset, _) in ctx.PendingChecksums.OrderByDescending(static item => item.Depth))
             {
                 var csSize = BinaryChecksum.GetSize(csNode.ChecksumKind);
                 if (csSize <= 0)
@@ -733,6 +734,7 @@ namespace LinkStudio.Core.Protocols.Custom
             IReadOnlyList<BinaryNode> nodes,
             IReadOnlyDictionary<string, string> fieldValues,
             string keyPrefix,
+            int depth,
             EncodeContext ctx,
             out string? error)
         {
@@ -833,7 +835,7 @@ namespace LinkStudio.Core.Protocols.Custom
                         var size = BinaryChecksum.GetSize(node.ChecksumKind);
                         if (size > 0)
                         {
-                            ctx.PendingChecksums.Add((node, startOffset));
+                            ctx.PendingChecksums.Add((node, startOffset, depth));
                             for (var b = 0; b < size; b++)
                             {
                                 ctx.Buffer.Add(0);
@@ -881,7 +883,7 @@ namespace LinkStudio.Core.Protocols.Custom
 
                     case BinaryNodeKind.Struct:
                     {
-                        if (!EncodeNodeList(node.Children, fieldValues, keyPrefix, ctx, out error))
+                        if (!EncodeNodeList(node.Children, fieldValues, keyPrefix, depth + 1, ctx, out error))
                         {
                             return false;
                         }
@@ -922,7 +924,7 @@ namespace LinkStudio.Core.Protocols.Custom
                         }
 
                         branch ??= node.DefaultChildren;
-                        if (branch.Count > 0 && !EncodeNodeList(branch, fieldValues, keyPrefix, ctx, out error))
+                        if (branch.Count > 0 && !EncodeNodeList(branch, fieldValues, keyPrefix, depth + 1, ctx, out error))
                         {
                             return false;
                         }
@@ -939,7 +941,7 @@ namespace LinkStudio.Core.Protocols.Custom
                             var itemPrefix = node.IndexRepeatKeys && !string.IsNullOrWhiteSpace(node.Key)
                                 ? $"{fullKey}[{idx}]"
                                 : keyPrefix;
-                            if (!EncodeNodeList(node.Children, fieldValues, itemPrefix, ctx, out error))
+                            if (!EncodeNodeList(node.Children, fieldValues, itemPrefix, depth + 1, ctx, out error))
                             {
                                 return false;
                             }
