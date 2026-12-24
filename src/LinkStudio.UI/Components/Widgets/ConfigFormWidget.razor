@@ -294,6 +294,7 @@
     private ConfigFormSpec Spec => Config.ConfigForm ??= new ConfigFormSpec();
 
     private readonly Dictionary<string, string> _values = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _baselineValues = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _collapsedSectionIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _dirtySectionIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SectionRuntimeStatus> _sectionStatuses = new(StringComparer.Ordinal);
@@ -376,6 +377,7 @@
                     status.IsBusy = false;
                     status.IsError = false;
                     status.Text = $"已写入 {DateTime.Now:HH:mm:ss}";
+                    CaptureSectionBaseline(sec);
                     _dirtySectionIds.Remove(sec.Id);
 
                     if (writeAct.ReadBackAfterWrite && sec.ReadAction is not null)
@@ -391,6 +393,7 @@
                     status.IsBusy = false;
                     status.IsError = false;
                     status.Text = $"已同步 {DateTime.Now:HH:mm:ss}";
+                    CaptureSectionBaseline(sec);
                     _dirtySectionIds.Remove(sec.Id);
                 }
             }
@@ -578,7 +581,65 @@
     private void SetFieldValue(ConfigFormSection sec, string stateKey, string value)
     {
         _values[stateKey] = value;
-        _dirtySectionIds.Add(sec.Id);
+        RefreshSectionDirtyState(sec);
+    }
+
+    private void CaptureSectionBaseline(ConfigFormSection sec)
+    {
+        var repeatCount = sec.Layout is ConfigSectionLayout.RepeatCards or ConfigSectionLayout.RepeatTable
+            ? Math.Max(1, sec.RepeatCount)
+            : 1;
+
+        for (var idx = 0; idx < repeatCount; idx++)
+        {
+            var rIdx = sec.Layout is ConfigSectionLayout.RepeatCards or ConfigSectionLayout.RepeatTable ? idx : -1;
+            foreach (var field in sec.Fields)
+            {
+                var key = ConfigFormMapper.BuildFieldStateKey(sec, field, rIdx);
+                _baselineValues[key] = GetFieldValue(key, field.DefaultValue);
+            }
+        }
+    }
+
+    private void RefreshSectionDirtyState(ConfigFormSection sec)
+    {
+        var repeatCount = sec.Layout is ConfigSectionLayout.RepeatCards or ConfigSectionLayout.RepeatTable
+            ? Math.Max(1, sec.RepeatCount)
+            : 1;
+
+        var anyChanged = false;
+        for (var idx = 0; idx < repeatCount && !anyChanged; idx++)
+        {
+            var rIdx = sec.Layout is ConfigSectionLayout.RepeatCards or ConfigSectionLayout.RepeatTable ? idx : -1;
+            foreach (var field in sec.Fields)
+            {
+                if (field.Kind == ConfigFieldKind.ReadOnlyText)
+                {
+                    continue;
+                }
+
+                var key = ConfigFormMapper.BuildFieldStateKey(sec, field, rIdx);
+                var current = GetFieldValue(key, field.DefaultValue);
+                var baseline = _baselineValues.TryGetValue(key, out var b)
+                    ? b
+                    : (field.DefaultValue ?? string.Empty);
+
+                if (!string.Equals(current, baseline, StringComparison.Ordinal))
+                {
+                    anyChanged = true;
+                    break;
+                }
+            }
+        }
+
+        if (anyChanged)
+        {
+            _dirtySectionIds.Add(sec.Id);
+        }
+        else
+        {
+            _dirtySectionIds.Remove(sec.Id);
+        }
     }
 
     private void ToggleInlineBit(ConfigFormSection sec, string stateKey, string bitVal, bool isOn)
@@ -722,6 +783,7 @@
             {
                 status.IsBusy = false;
                 status.Text = $"已发写 {DateTime.Now:HH:mm:ss}";
+                CaptureSectionBaseline(sec);
                 _dirtySectionIds.Remove(sec.Id);
                 if (action.ReadBackAfterWrite && sec.ReadAction is not null)
                 {

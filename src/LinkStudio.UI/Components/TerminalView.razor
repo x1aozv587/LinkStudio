@@ -450,7 +450,8 @@
                 @{
                     var isSecondClearReady = _secondClearArmed
                         && Settings.Serial.DoubleClearClearsFilters
-                        && FilterWindowService.OpenCount > 0;
+                        && FilterWindowService.OpenCount > 0
+                        && SessionHub.HasAnyFilterWindowMatches;
                 }
                 <button type="button"
                         class="ls-pill-toggle ls-status-action-btn ls-btn-clear-primary @(isSecondClearReady ? "is-second-clear" : string.Empty)"
@@ -476,7 +477,52 @@
     <!-- 底部紧凑多行发送区 -->
     <footer class="ls-send-dock">
         <div class="ls-send-box">
-            @if (_isHistoryToastVisible && _sendHistory.Count > 0)
+            @if (_isPresetPickerVisible)
+            {
+                var presetItems = GetFilteredSendPresets();
+                <div class="ls-send-history-toast ls-send-preset-toast ls-mono" role="listbox" aria-label="快捷预设指令列表">
+                    <div class="ls-send-history-head">
+                        <span>预设指令 · Tab / ↑↓ 选择 · Enter 填入 · Esc 关闭</span>
+                        <span>@presetItems.Count 项</span>
+                    </div>
+                    @if (presetItems.Count == 0)
+                    {
+                        <div class="ls-send-preset-empty">暂无预设，可点击右下角「预设」添加常用指令</div>
+                    }
+                    else
+                    {
+                        <div class="ls-send-history-list">
+                            @for (var i = 0; i < presetItems.Count; i++)
+                            {
+                                var idx = i;
+                                var preset = presetItems[i];
+                                var isCurrent = idx == _presetPickerIndex;
+                                <button type="button"
+                                        class="ls-send-history-item ls-send-preset-item @(isCurrent ? "is-active" : string.Empty)"
+                                        @onclick="() => ApplySendPresetAsync(preset)">
+                                    <span class="ls-send-preset-name">@(string.IsNullOrWhiteSpace(preset.Name) ? $"预设 {preset.Id}" : preset.Name)</span>
+                                    <span class="ls-send-history-text">@FormatHistoryPreview(preset.Text)</span>
+                                    <span class="ls-send-preset-tags">
+                                        @if (preset.IsHex)
+                                        {
+                                            <span class="ls-send-preset-tag is-hex">HEX</span>
+                                        }
+                                        @if (preset.AppendCr)
+                                        {
+                                            <span class="ls-send-preset-tag">\r</span>
+                                        }
+                                        @if (preset.AppendLf)
+                                        {
+                                            <span class="ls-send-preset-tag">\n</span>
+                                        }
+                                    </span>
+                                </button>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+            else if (_isHistoryToastVisible && _sendHistory.Count > 0)
             {
                 var windowItems = GetHistoryToastWindow();
                 <div class="ls-send-history-toast ls-mono" role="status" aria-label="发送历史预览">
@@ -504,6 +550,7 @@
                       rows="2"
                       @ref="_sendTextareaRef"
                       data-enter-to-send="@(Settings.Serial.EnterToSend ? "true" : "false")"
+                      data-preset-picker-open="@(_isPresetPickerVisible ? "true" : "false")"
                       placeholder="@(Settings.Serial.SendAsHex ? "支持多行输入 HEX 字节，例如：\n41 54 0D 0A\n0xAA 0x55" : "支持多行发送文本...")"
                       @bind="_draft"
                       @bind:event="oninput"
@@ -529,7 +576,7 @@
                         \n
                     </button>
                     <span class="ls-shortcut-hint">
-                        @(Settings.Serial.EnterToSend ? "Enter 发送 · Shift+Enter 换行 · ↑↓ 历史" : "Ctrl+Enter 发送 · Enter 换行 · ↑↓ 历史")
+                        @(Settings.Serial.EnterToSend ? "Enter 发送 · Shift+Enter 换行 · ↑↓ 历史 · Tab 预设" : "Ctrl+Enter 发送 · Enter 换行 · ↑↓ 历史 · Tab 预设")
                     </span>
                 </div>
 
@@ -1237,7 +1284,129 @@
     private int _sendHistoryIndex = -1;
     private string _sendHistoryDraftBackup = string.Empty;
     private bool _isHistoryToastVisible;
+    private bool _isPresetPickerVisible;
+    private int _presetPickerIndex;
     private CancellationTokenSource? _historyToastCts;
+
+    private IReadOnlyList<SendPresetConfig> GetFilteredSendPresets()
+    {
+        var all = Settings.SendPresets;
+        if (all.Count == 0)
+        {
+            return [];
+        }
+
+        var keyword = _draft?.Trim();
+        if (string.IsNullOrEmpty(keyword))
+        {
+            return all;
+        }
+
+        var filtered = all.Where(p =>
+            (!string.IsNullOrEmpty(p.Name) && p.Name.Contains(keyword, StringComparison.OrdinalIgnoreCase)) ||
+            (!string.IsNullOrEmpty(p.Text) && p.Text.Contains(keyword, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        return filtered.Count > 0 ? filtered : all;
+    }
+
+    [JSInvokable]
+    public void OnSendPresetTabKey(int delta)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var items = GetFilteredSendPresets();
+        _isHistoryToastVisible = false;
+        _historyToastCts?.Cancel();
+
+        if (!_isPresetPickerVisible)
+        {
+            _isPresetPickerVisible = true;
+            _presetPickerIndex = items.Count > 0 ? 0 : -1;
+        }
+        else if (items.Count > 0)
+        {
+            _presetPickerIndex = (_presetPickerIndex + delta + items.Count) % items.Count;
+        }
+
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public void OnSendPresetNavigate(int delta)
+    {
+        if (_disposed || !_isPresetPickerVisible)
+        {
+            return;
+        }
+
+        var items = GetFilteredSendPresets();
+        if (items.Count == 0)
+        {
+            return;
+        }
+
+        _presetPickerIndex = (_presetPickerIndex + delta + items.Count) % items.Count;
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public void OnSendPresetDismiss()
+    {
+        if (_disposed || !_isPresetPickerVisible)
+        {
+            return;
+        }
+
+        _isPresetPickerVisible = false;
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public Task OnSendPresetAcceptAsync()
+    {
+        if (_disposed || !_isPresetPickerVisible)
+        {
+            return Task.CompletedTask;
+        }
+
+        var items = GetFilteredSendPresets();
+        if (items.Count == 0)
+        {
+            _isPresetPickerVisible = false;
+            StateHasChanged();
+            return Task.CompletedTask;
+        }
+
+        var idx = Math.Clamp(_presetPickerIndex, 0, items.Count - 1);
+        return ApplySendPresetAsync(items[idx]);
+    }
+
+    private async Task ApplySendPresetAsync(SendPresetConfig preset)
+    {
+        _isPresetPickerVisible = false;
+        _draft = preset.Text ?? string.Empty;
+        _sendHistoryIndex = -1;
+        Settings.Serial.SendAsHex = preset.IsHex;
+        Settings.Serial.AppendCr = preset.AppendCr;
+        Settings.Serial.AppendLf = preset.AppendLf;
+        Settings.NotifyChanged();
+        StateHasChanged();
+
+        if (_jsModule is not null)
+        {
+            try
+            {
+                await _jsModule.InvokeVoidAsync("moveCursorToEnd", _sendTextareaRef);
+            }
+            catch (JSDisconnectedException)
+            {
+                // 页面断开时忽略脚本调用异常。
+            }
+        }
+    }
 
     [JSInvokable]
     public async Task OnSendShortcutAsync()
@@ -2586,7 +2755,8 @@
     {
         if (_secondClearArmed
             && Settings.Serial.DoubleClearClearsFilters
-            && FilterWindowService.OpenCount > 0)
+            && FilterWindowService.OpenCount > 0
+            && SessionHub.HasAnyFilterWindowMatches)
         {
             DisarmSecondClear();
             SessionHub.RequestClearAllFilterWindows();
@@ -2595,7 +2765,9 @@
         }
 
         ClearEntries();
-        if (Settings.Serial.DoubleClearClearsFilters && FilterWindowService.OpenCount > 0)
+        if (Settings.Serial.DoubleClearClearsFilters
+            && FilterWindowService.OpenCount > 0
+            && SessionHub.HasAnyFilterWindowMatches)
         {
             ArmSecondClearWindow();
         }

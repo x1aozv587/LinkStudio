@@ -611,11 +611,48 @@ namespace LinkStudio.UI.State
             RulesChanged?.Invoke();
         }
 
+        private readonly Dictionary<Guid, int> _windowMatchCounts = [];
+
+        public bool HasAnyFilterWindowMatches
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    foreach (var count in _windowMatchCounts.Values)
+                    {
+                        if (count > 0)
+                        {
+                            return true;
+                        }
+                    }
+
+                    return false;
+                }
+            }
+        }
+
+        public void SetWindowMatchCount(Guid windowId, int count)
+        {
+            lock (_gate)
+            {
+                if (count <= 0)
+                {
+                    _windowMatchCounts.Remove(windowId);
+                }
+                else
+                {
+                    _windowMatchCounts[windowId] = count;
+                }
+            }
+        }
+
         public void RemoveWindowCompiledRules(Guid windowId)
         {
             var removed = false;
             lock (_gate)
             {
+                _windowMatchCounts.Remove(windowId);
                 removed = _windowCompiledRules.Remove(windowId);
                 if (removed)
                 {

@@ -6661,7 +6661,9 @@ input[type="number"] {
 }
 
 .ls-proto-standalone-drawer .ls-bt-tree-list {
-    max-height: 420px;
+    flex: 1;
+    min-height: 360px;
+    max-height: none;
 }
 
 .ls-bt-child-strip-wrap {
@@ -6833,12 +6835,16 @@ input[type="number"] {
 }
 
 .ls-bt-byte-cell.is-dragging,
-.ls-bt-tree-row.is-dragging {
+.ls-bt-tree-row.is-dragging,
+.ls-bt-byte-cell[data-bt-dragging="true"],
+.ls-bt-tree-row[data-bt-dragging="true"] {
     opacity: 0.42;
 }
 
 .ls-bt-byte-cell.is-drag-over,
-.ls-bt-tree-row.is-drag-over {
+.ls-bt-tree-row.is-drag-over,
+.ls-bt-byte-cell[data-bt-drag-over="true"],
+.ls-bt-tree-row[data-bt-drag-over="true"] {
     outline: 2px solid var(--ls-accent);
     outline-offset: -1px;
     background: var(--ls-accent-soft);
@@ -7729,4 +7735,138 @@ input[type="number"] {
     height: 22px;
     border-radius: 5px;
     padding: 0;
+}
+
+/* 发送栏 Tab 预设浮层 */
+.ls-send-preset-toast {
+    max-width: 560px;
+}
+
+.ls-send-preset-item {
+    gap: 8px;
+}
+
+.ls-send-preset-name {
+    font-weight: 600;
+    color: var(--ls-accent);
+    white-space: nowrap;
+    flex-shrink: 0;
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ls-send-preset-tags {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    margin-left: auto;
+}
+
+.ls-send-preset-tag {
+    font-size: 10.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--ls-bg-elevated);
+    color: var(--ls-text-secondary);
+    border: 1px solid var(--ls-border);
+}
+
+.ls-send-preset-tag.is-hex {
+    background: var(--ls-accent-soft);
+    color: var(--ls-accent);
+    border-color: var(--ls-accent-ring);
+}
+
+.ls-send-preset-empty {
+    padding: 10px 12px;
+    font-size: 12px;
+    color: var(--ls-text-muted);
+}
+
+/* 协议编辑器面包屑与树形展开/收起按钮 */
+.ls-bt-crumb-bar {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.ls-bt-crumb-sep {
+    color: var(--ls-text-muted);
+    font-size: 11px;
+}
+
+.ls-bt-crumb-link.is-current {
+    font-weight: 600;
+    color: var(--ls-accent);
+}
+
+.ls-bt-crumb-meta {
+    color: var(--ls-text-muted);
+    font-size: 11.5px;
+}
+
+.ls-bt-tree-head-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.ls-btn-xs {
+    height: 22px;
+    padding: 0 7px;
+    font-size: 11px;
+}
+
+/* 配置表单协议可用键名提示条 */
+.ls-cf-key-hints {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--ls-bg-surface);
+    border: 1px dashed var(--ls-border-strong);
+}
+
+.ls-cf-key-hints-label {
+    font-size: 11.5px;
+    color: var(--ls-text-secondary);
+}
+
+.ls-cf-key-chip-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    max-height: 84px;
+    overflow-y: auto;
+}
+
+.ls-cf-key-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--ls-border);
+    background: var(--ls-bg-elevated);
+    color: var(--ls-text-primary);
+    font-size: 11.5px;
+    cursor: pointer;
+    transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.ls-cf-key-chip:hover {
+    border-color: var(--ls-accent);
+    background: var(--ls-accent-soft);
+    color: var(--ls-accent);
+}
+
+.ls-cf-key-chip-sub {
+    color: var(--ls-text-muted);
+    font-family: inherit;
+    font-size: 11px;
 }
