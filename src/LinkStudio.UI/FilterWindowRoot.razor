@@ -553,6 +553,8 @@
                 // 已记录到总命中列表与各命中规则索引中。
             }
         }
+
+        SessionHub.SetWindowMatchCount(WindowId, _matchedEntries.Count);
     }
 
     /// <summary>
@@ -573,6 +575,7 @@
 
         if (_compiledRules.Count == 0)
         {
+            SessionHub.SetWindowMatchCount(WindowId, 0);
             return;
         }
 
@@ -594,6 +597,8 @@
             var text = TerminalSessionHub.FormatEntryText(entry, displayMode);
             TryRecordEntryMatch(entry, text, _compiledRules, _matchedEntries, _matchedEntryIds, _ruleMatchIndices);
         }
+
+        SessionHub.SetWindowMatchCount(WindowId, _matchedEntries.Count);
     }
 
     private static bool TryRecordEntryMatch(
@@ -649,6 +654,7 @@
         _frozenWindowEnd = -1;
         _clearedUpToEntryId = Math.Max(_lastScannedEntryId, SessionHub.LatestEntryId);
         _lastScannedEntryId = _clearedUpToEntryId;
+        SessionHub.SetWindowMatchCount(WindowId, 0);
     }
 
     private void ClearLocalRules()
@@ -915,6 +921,7 @@
                 }
 
                 _activeMatchIndex = -1;
+                SessionHub.SetWindowMatchCount(WindowId, _matchedEntries.Count);
                 StateHasChanged();
             });
         }

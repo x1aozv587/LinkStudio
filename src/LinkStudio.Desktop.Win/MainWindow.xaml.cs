@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using LinkStudio.Core;
 using LinkStudio.Core.Services;
 using LinkStudio.Core.Services.Interfaces;
@@ -26,6 +27,9 @@ public partial class MainWindow : Window
     private readonly TerminalSessionHub _sessionHub;
     private readonly WorkspaceChannelManager _workspaceChannels;
     private readonly WorkspaceStateService _workspaceState;
+    private readonly ImageSource _idleIcon;
+    private readonly ImageSource _connectedIcon;
+    private bool _lastIconConnected;
 
     public MainWindow()
     {
@@ -61,11 +65,18 @@ public partial class MainWindow : Window
         Resources.Add("services", serviceProvider);
 
         InitializeComponent();
+        _idleIcon = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/linkstudio.ico", UriKind.Absolute));
+        _connectedIcon = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/linkstudio-connected.ico", UriKind.Absolute));
+        Icon = _idleIcon;
+
         Title = $"{LinkStudioMetadata.AppName} {LinkStudioMetadata.DisplayVersion}";
         VersionText.Text = LinkStudioMetadata.DisplayVersion;
 
         ApplyTitleBarTheme(_workbenchSettings.Studio.Theme);
         _workbenchSettings.Changed += HandleWorkbenchSettingsChanged;
+        _sessionHub.ConnectionStateChanged += HandleConnectionStateChanged;
+        _workspaceChannels.ConnectionStateChanged += HandleConnectionStateChanged;
+        UpdateTaskbarConnectionIcon();
 
         StateChanged += (_, _) => SyncWindowStateChrome();
         Loaded += HandleWindowLoaded;
@@ -78,6 +89,8 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             _workbenchSettings.Changed -= HandleWorkbenchSettingsChanged;
+            _sessionHub.ConnectionStateChanged -= HandleConnectionStateChanged;
+            _workspaceChannels.ConnectionStateChanged -= HandleConnectionStateChanged;
             _filterWindowService.Close();
             _presetWindowService.Close();
             _detachedWindowService.CloseAll();
@@ -86,6 +99,30 @@ public partial class MainWindow : Window
             _ = _sessionHub.CloseActiveDeviceAsync();
             _ = _workspaceChannels.DisposeAsync();
         };
+    }
+
+    private void HandleConnectionStateChanged()
+    {
+        if (Dispatcher.CheckAccess())
+        {
+            UpdateTaskbarConnectionIcon();
+        }
+        else
+        {
+            _ = Dispatcher.BeginInvoke(UpdateTaskbarConnectionIcon);
+        }
+    }
+
+    private void UpdateTaskbarConnectionIcon()
+    {
+        var connected = _sessionHub.IsDeviceOpen || _workspaceChannels.HasAnyConnected;
+        if (connected == _lastIconConnected && Icon is not null)
+        {
+            return;
+        }
+
+        _lastIconConnected = connected;
+        Icon = connected ? _connectedIcon : _idleIcon;
     }
 
     private async void HandleWindowLoaded(object sender, RoutedEventArgs e)

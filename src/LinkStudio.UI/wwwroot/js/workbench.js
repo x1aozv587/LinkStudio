@@ -364,6 +364,35 @@ export function attachSendTextareaKeyHandler(textarea, dotNetRef) {
             return;
         }
 
+        const presetPopupOpen = textarea.dataset.presetPickerOpen === "true";
+
+        // Tab 唤出或切换预设指令快捷列表（拦截默认焦点跳转）。
+        if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+            e.preventDefault();
+            dotNetRef.invokeMethodAsync("OnSendPresetTabKey", e.shiftKey ? -1 : 1);
+            return;
+        }
+
+        if (presetPopupOpen) {
+            if (e.key === "Escape") {
+                e.preventDefault();
+                dotNetRef.invokeMethodAsync("OnSendPresetDismiss");
+                return;
+            }
+
+            if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+                e.preventDefault();
+                dotNetRef.invokeMethodAsync("OnSendPresetNavigate", e.key === "ArrowUp" ? -1 : 1);
+                return;
+            }
+
+            if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+                e.preventDefault();
+                dotNetRef.invokeMethodAsync("OnSendPresetAcceptAsync");
+                return;
+            }
+        }
+
         // Shell 式发送历史导航：仅在光标位于首行（↑）或末行（↓）且无选区时触发，不干扰多行编辑。
         if (!e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey
             && (e.key === "ArrowUp" || e.key === "ArrowDown")
@@ -1319,7 +1348,7 @@ export function attachBinaryTreeDrag(root, dotNetRef) {
 
     const clearTargetHighlight = () => {
         if (currentTargetEl) {
-            currentTargetEl.classList.remove("is-drag-over");
+            delete currentTargetEl.dataset.btDragOver;
             currentTargetEl = null;
         }
     };
@@ -1331,7 +1360,7 @@ export function attachBinaryTreeDrag(root, dotNetRef) {
         window.removeEventListener("keydown", onKeyDown, true);
 
         if (pending && pending.sourceEl) {
-            pending.sourceEl.classList.remove("is-dragging");
+            delete pending.sourceEl.dataset.btDragging;
         }
 
         clearTargetHighlight();
@@ -1392,7 +1421,7 @@ export function attachBinaryTreeDrag(root, dotNetRef) {
         if (validTarget !== currentTargetEl) {
             clearTargetHighlight();
             if (validTarget) {
-                validTarget.classList.add("is-drag-over");
+                validTarget.dataset.btDragOver = "true";
                 currentTargetEl = validTarget;
             }
         }
@@ -1411,7 +1440,7 @@ export function attachBinaryTreeDrag(root, dotNetRef) {
 
             dragging = true;
             document.body.classList.add("ls-bt-is-dragging-body");
-            pending.sourceEl.classList.add("is-dragging");
+            pending.sourceEl.dataset.btDragging = "true";
             ghost = createGhost(pending.label, pending.meta);
         }
 
@@ -1486,11 +1515,41 @@ export function attachBinaryTreeDrag(root, dotNetRef) {
         window.addEventListener("keydown", onKeyDown, true);
     };
 
+    const onRootKeyDown = (e) => {
+        const target = e.target instanceof Element ? e.target : null;
+        if (target && target.closest("input, textarea, select, [contenteditable='true']")) {
+            return;
+        }
+
+        if (e.key === "Delete" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.preventDefault();
+            dotNetRef.invokeMethodAsync("OnShortcutDeleteAsync");
+            return;
+        }
+
+        if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+            const lower = e.key.toLowerCase();
+            if (lower === "c") {
+                const sel = window.getSelection();
+                if (sel && !sel.isCollapsed) {
+                    return;
+                }
+                e.preventDefault();
+                dotNetRef.invokeMethodAsync("OnShortcutCopyAsync");
+            } else if (lower === "v") {
+                e.preventDefault();
+                dotNetRef.invokeMethodAsync("OnShortcutPasteAsync");
+            }
+        }
+    };
+
     root.addEventListener("pointerdown", onPointerDown);
+    root.addEventListener("keydown", onRootKeyDown);
     return {
         dispose() {
             cleanup();
             root.removeEventListener("pointerdown", onPointerDown);
+            root.removeEventListener("keydown", onRootKeyDown);
         }
     };
 }

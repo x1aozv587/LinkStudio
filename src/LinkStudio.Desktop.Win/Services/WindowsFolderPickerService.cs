@@ -35,13 +35,32 @@ namespace LinkStudio.Desktop.Win.Services
                     dialog.InitialDirectory = initialDirectory;
                 }
 
-                var owner = Application.Current?.MainWindow;
+                var owner = GetActiveOwnerWindow();
                 var accepted = owner is not null
                     ? dialog.ShowDialog(owner) == true
                     : dialog.ShowDialog() == true;
 
                 return accepted ? dialog.FolderName : null;
             }).Task;
+        }
+
+        private static Window? GetActiveOwnerWindow()
+        {
+            var app = Application.Current;
+            if (app is null)
+            {
+                return null;
+            }
+
+            foreach (Window win in app.Windows)
+            {
+                if (win.IsActive)
+                {
+                    return win;
+                }
+            }
+
+            return app.MainWindow;
         }
 
         public bool OpenFolder(string folderPath)

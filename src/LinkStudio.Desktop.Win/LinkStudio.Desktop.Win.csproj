@@ -12,7 +12,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Content Include="Assets\linkstudio.ico" />
+    <Resource Include="Assets\linkstudio.ico" />
+    <Resource Include="Assets\linkstudio-connected.ico" />
   </ItemGroup>
 
   <ItemGroup>

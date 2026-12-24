@@ -315,6 +315,29 @@ namespace LinkStudio.UI.State
             _settings = settings;
         }
 
+        public event Action? ConnectionStateChanged;
+
+        public bool HasAnyConnected
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    foreach (var session in _sessions.Values)
+                    {
+                        if (session.IsConnected)
+                        {
+                            return true;
+                        }
+                    }
+
+                    return false;
+                }
+            }
+        }
+
+        private void HandleSessionConnectionStateChanged() => ConnectionStateChanged?.Invoke();
+
         public WorkspaceChannelSession GetOrCreateSession(string workspaceId)
         {
             lock (_gate)
@@ -322,6 +345,7 @@ namespace LinkStudio.UI.State
                 if (!_sessions.TryGetValue(workspaceId, out var session))
                 {
                     session = new WorkspaceChannelSession(workspaceId, _settings);
+                    session.Hub.ConnectionStateChanged += HandleSessionConnectionStateChanged;
                     _sessions[workspaceId] = session;
                 }
 
@@ -347,7 +371,9 @@ namespace LinkStudio.UI.State
 
             if (removed is not null)
             {
+                removed.Hub.ConnectionStateChanged -= HandleSessionConnectionStateChanged;
                 await removed.DisposeAsync();
+                ConnectionStateChanged?.Invoke();
             }
         }
 
@@ -362,6 +388,7 @@ namespace LinkStudio.UI.State
 
             foreach (var session in all)
             {
+                session.Hub.ConnectionStateChanged -= HandleSessionConnectionStateChanged;
                 await session.DisposeAsync();
             }
         }
