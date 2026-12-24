@@ -191,7 +191,20 @@ namespace LinkStudio.Core.Models
         public double? WindowLeft { get; set; }
         public double? WindowTop { get; set; }
         public bool WindowMaximized { get; set; }
+        public WindowBoundsConfig? PresetWindowBounds { get; set; }
+        public WindowBoundsConfig? FilterWindowBounds { get; set; }
         public string LastTerminalMode { get; set; } = "Serial";
+    }
+
+    /// <summary>
+    /// 独立子窗体（预设发送窗、搜索过滤窗）的位置与尺寸记忆。
+    /// </summary>
+    public sealed class WindowBoundsConfig
+    {
+        public double Left { get; set; }
+        public double Top { get; set; }
+        public double Width { get; set; }
+        public double Height { get; set; }
     }
 
     /// <summary>
