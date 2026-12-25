@@ -808,7 +808,7 @@
     {
         if (!string.IsNullOrWhiteSpace(step.ProtocolRuleId))
         {
-            var rule = ProtocolRules.FirstOrDefault(r => string.Equals(r.Id, step.ProtocolRuleId, StringComparison.Ordinal));
+            var rule = ConfigFormMapper.ResolveProtocolRule(ProtocolRules, step.ProtocolRuleId, sec.ResponseRuleName);
             if (rule is null)
             {
                 return (false, [], "未找到绑定协议规则");

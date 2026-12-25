@@ -162,5 +162,95 @@ namespace LinkStudio.Core.Tests
             Assert.Equal("1", restored["mode"]);
             Assert.Equal("1", restored["flags.led"]);
         }
+
+        [Fact]
+        public void ApplyParsedFrame_ShortKeyFallback_ImmuneToMissingOrReorderedTlvs()
+        {
+            var section = new ConfigFormSection
+            {
+                Title = "Device Info",
+                Layout = ConfigSectionLayout.Form,
+                Fields =
+                [
+                    new ConfigFormField { Label = "IMEI", FieldKey = "imei", Kind = ConfigFieldKind.ReadOnlyText },
+                    new ConfigFormField { Label = "ICCID", FieldKey = "iccid", Kind = ConfigFieldKind.ReadOnlyText },
+                    new ConfigFormField { Label = "MAC", FieldKey = "mac", Kind = ConfigFieldKind.ReadOnlyText }
+                ]
+            };
+
+            // 设备省略了 iccid，且 mac 排在 imei 前面
+            var frame = new ParsedFrame(
+                ProtocolName: "Unified",
+                FrameType: "Unified",
+                TimestampMs: 1,
+                ChannelId: "ch1",
+                RawText: "01",
+                IsValid: true,
+                ErrorMessage: null,
+                Fields:
+                [
+                    ParsedField.Text("items[0].mac", "BD 01 AB 00 00 C8"),
+                    ParsedField.Text("items[1].imei", "016879000000603")
+                ]);
+
+            var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Assert.Equal(2, ConfigFormMapper.ApplyParsedFrame(section, frame, values));
+            Assert.Equal("BD 01 AB 00 00 C8", values["mac"]);
+            Assert.Equal("016879000000603", values["imei"]);
+            Assert.False(values.ContainsKey("iccid"));
+        }
+
+        [Fact]
+        public void BitOffsetMatrix_PreservesUnmappedReservedHighBitsOnWrite()
+        {
+            var section = new ConfigFormSection
+            {
+                Title = "Extra Control",
+                Layout = ConfigSectionLayout.BitMatrix,
+                Fields =
+                [
+                    new ConfigFormField { Label = "Bit 0", FieldKey = "extraEnableLo", BitOffset = 0, Kind = ConfigFieldKind.Checkbox },
+                    new ConfigFormField { Label = "Bit 7", FieldKey = "extraEnableLo", BitOffset = 7, Kind = ConfigFieldKind.Checkbox }
+                ]
+            };
+
+            var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            const ulong rxMask = 0xFFFF6F7FUL; // bit 26..31 为保留高位 1，bit 0 = 1，bit 7 = 0
+            var frame = new ParsedFrame(
+                ProtocolName: "Ctrl",
+                FrameType: "Ctrl",
+                TimestampMs: 1,
+                ChannelId: "ch1",
+                RawText: "00",
+                IsValid: true,
+                ErrorMessage: null,
+                Fields: [ParsedField.Number("items[0].extraEnableLo", rxMask)]);
+
+            Assert.Equal(2, ConfigFormMapper.ApplyParsedFrame(section, frame, values));
+            Assert.Equal("1", values["extraEnableLo@bit0"]);
+            Assert.Equal("0", values["extraEnableLo@bit7"]);
+
+            // 关闭 bit 0、开启 bit 7，高保留位（bit 26..31 等）必须原样保留
+            values["extraEnableLo@bit0"] = "0";
+            values["extraEnableLo@bit7"] = "1";
+
+            var tx = ConfigFormMapper.BuildWriteFieldValues(section, values);
+            const ulong expected = (rxMask & ~(1UL << 0)) | (1UL << 7);
+            Assert.Equal(expected.ToString(), tx["extraEnableLo"]);
+        }
+
+        [Fact]
+        public void ResolveProtocolRule_FallsBackToRuleNameWhenIdMissing()
+        {
+            var rules = new List<CustomProtocolRule>
+            {
+                new() { Id = "new-id-123", Name = "EV-07B USB · 0x02 通用配置" }
+            };
+
+            Assert.Same(rules[0], ConfigFormMapper.ResolveProtocolRule(rules, "new-id-123"));
+            Assert.Same(rules[0], ConfigFormMapper.ResolveProtocolRule(rules, "old-id-999", "EV-07B USB · 0x02 通用配置"));
+            Assert.Same(rules[0], ConfigFormMapper.ResolveProtocolRule(rules, "EV-07B USB · 0x02 通用配置"));
+            Assert.Null(ConfigFormMapper.ResolveProtocolRule(rules, "unknown"));
+        }
     }
 }

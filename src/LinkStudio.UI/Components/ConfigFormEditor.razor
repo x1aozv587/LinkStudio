@@ -1,13 +1,23 @@
 @using System.Globalization
+@using System.Text
 @using System.Text.Json
 @using LinkStudio.Core.Protocols.Custom
 @using LinkStudio.Core.Workspaces
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+@implements IAsyncDisposable
 
-<div class="ls-cf-editor">
+<div class="ls-cf-editor" @onclick="CloseKeyPicker">
     <div class="ls-cf-editor-topbar">
         <div class="ls-cf-editor-tabs">
             <button type="button" class="ls-btn-subtle @(!_jsonMode ? "is-accent" : string.Empty)" @onclick="SwitchToVisual">可视化配置</button>
             <button type="button" class="ls-btn-subtle @(_jsonMode ? "is-accent" : string.Empty)" @onclick="SwitchToJson">JSON 源码</button>
+            <button type="button"
+                    class="ls-btn-subtle @(_aiPromptCopied ? "is-accent" : string.Empty)"
+                    title="复制包含配置表单 Schema 与当前已加载 .lp 协议真实规则 ID / 字段 Key 的提示词，发给 AI 一键生成可直接粘贴的 JSON"
+                    @onclick="CopyAiFormPromptAsync">
+                @(_aiPromptCopied ? "已复制 AI 提示词 ✓" : "复制 AI 提示词")
+            </button>
         </div>
 
         @if (ProtocolRules.Count > 0 && !_jsonMode)
@@ -250,13 +260,13 @@
                                 <div class="ls-cf-key-chip-list">
                                     @foreach (var item in boundKeys)
                                     {
-                                        var keyStr = item.Key;
+                                        var keyStr = item.FullKey;
                                         <button type="button"
                                                 class="ls-cf-key-chip ls-mono"
-                                                title="@($"{item.Key} · {item.Label}（点击追加到 READ 固定查询字段）")"
+                                                title="@($"{item.FullKey} · {item.Label}（点击追加到 READ 固定查询字段）")"
                                                 @onclick="() => AppendKeyHintToReadStepAsync(sec, keyStr)">
-                                            @item.Key
-                                            @if (!string.IsNullOrWhiteSpace(item.Label) && !string.Equals(item.Label, item.Key, StringComparison.OrdinalIgnoreCase))
+                                            @item.FullKey
+                                            @if (!string.IsNullOrWhiteSpace(item.Label) && !string.Equals(item.Label, item.ShortKey, StringComparison.OrdinalIgnoreCase))
                                             {
                                                 <span class="ls-cf-key-chip-sub">@item.Label</span>
                                             }
@@ -268,12 +278,6 @@
                     </div>
 
                     <!-- 字段列表 -->
-                    <datalist id="@($"cf-keys-{sec.Id}")">
-                        @foreach (var item in GetBoundProtocolKeys(sec))
-                        {
-                            <option value="@item.Key">@item.Label</option>
-                        }
-                    </datalist>
                     <div class="ls-bt-sublist">
                         <div class="ls-bt-sublist-head">
                             <span>字段控件（@sec.Fields.Count 个）</span>
@@ -286,6 +290,8 @@
                                 var field = sec.Fields[fIdx];
                                 var fIdxCopy = fIdx;
                                 var openUpward = sec.Fields.Count >= 3 && fIdxCopy >= sec.Fields.Count - 2;
+                                var isKeyPickerOpen = string.Equals(_openKeyPickerFieldId, field.Id, StringComparison.Ordinal);
+                                var pickerOptions = isKeyPickerOpen ? FilterKeyHints(boundKeys, field.FieldKey) : [];
                                 <div @key="field.Id" class="ls-cf-field-editor-card">
                                     <div class="ls-cf-field-row">
                                         <input class="ls-input ls-sm-input"
@@ -293,12 +299,52 @@
                                                placeholder="显示名称"
                                                value="@field.Label"
                                                @oninput="e => MutateAsync(() => field.Label = e.Value?.ToString() ?? string.Empty)" />
-                                        <input class="ls-input ls-sm-input ls-mono"
-                                               type="text"
-                                               list="@($"cf-keys-{sec.Id}")"
-                                               placeholder="协议字段 Key"
-                                               value="@field.FieldKey"
-                                               @oninput="e => MutateAsync(() => field.FieldKey = e.Value?.ToString() ?? string.Empty)" />
+                                        <div class="ls-cf-key-combo" @onclick:stopPropagation="true">
+                                            <input class="ls-input ls-sm-input ls-mono ls-cf-key-combo-input"
+                                                   type="text"
+                                                   placeholder="协议字段 Key（支持短键名如 mac）"
+                                                   value="@field.FieldKey"
+                                                   @oninput="e => OnFieldKeyInputAsync(field, e)"
+                                                   @onkeydown="e => OnFieldKeyKeyDown(e)" />
+                                            @if (boundKeys.Count > 0)
+                                            {
+                                                <button type="button"
+                                                        class="ls-cf-key-combo-toggle"
+                                                        title="展开绑定协议中的全部可用字段 Key"
+                                                        aria-expanded="@isKeyPickerOpen"
+                                                        @onclick="() => ToggleKeyPicker(field.Id)">
+                                                    ▾
+                                                </button>
+                                            }
+                                            @if (isKeyPickerOpen && boundKeys.Count > 0)
+                                            {
+                                                <div class="ls-cf-key-combo-menu @(openUpward ? "is-upward" : string.Empty)" role="listbox">
+                                                    @if (pickerOptions.Count == 0)
+                                                    {
+                                                        <div class="ls-cf-key-combo-empty">无匹配键名（可直接手输）</div>
+                                                    }
+                                                    else
+                                                    {
+                                                        @foreach (var opt in pickerOptions)
+                                                        {
+                                                            var optCopy = opt;
+                                                            var isCurrent = string.Equals(field.FieldKey, optCopy.ShortKey, StringComparison.OrdinalIgnoreCase) ||
+                                                                            string.Equals(field.FieldKey, optCopy.FullKey, StringComparison.OrdinalIgnoreCase);
+                                                            <button type="button"
+                                                                    class="ls-cf-key-combo-opt @(isCurrent ? "is-selected" : string.Empty)"
+                                                                    title="@($"{optCopy.ShortKey}（完整路径：{optCopy.FullKey}）")"
+                                                                    @onclick="() => SelectFieldKeyAsync(field, optCopy)">
+                                                                <span class="ls-cf-key-combo-opt-key ls-mono">@optCopy.ShortKey</span>
+                                                                @if (!string.IsNullOrWhiteSpace(optCopy.Label) && !string.Equals(optCopy.Label, optCopy.ShortKey, StringComparison.OrdinalIgnoreCase))
+                                                                {
+                                                                    <span class="ls-cf-key-combo-opt-label">@optCopy.Label</span>
+                                                                }
+                                                            </button>
+                                                        }
+                                                    }
+                                                </div>
+                                            }
+                                        </div>
                                         <LinkSelect TValue="ConfigFieldKind"
                                                     Options="FieldKindOptions"
                                                     Value="field.Kind"
@@ -432,6 +478,11 @@
     private bool _jsonMode;
     private string _jsonText = string.Empty;
     private string? _jsonError;
+    private string? _openKeyPickerFieldId;
+    private bool _keyPickerFilterActive;
+    private bool _aiPromptCopied;
+    private IJSObjectReference? _jsModule;
+    private bool _disposed;
 
     private ConfigFormSection? SelectedSection =>
         Spec.Sections.FirstOrDefault(s => string.Equals(s.Id, _selectedSectionId, StringComparison.Ordinal))
@@ -476,6 +527,7 @@
 
             Spec.ShowGlobalToolbar = parsed.ShowGlobalToolbar;
             Spec.Sections = parsed.Sections ?? [];
+            RebindProtocolRuleIds(Spec.Sections);
             _selectedSectionId = Spec.Sections.FirstOrDefault()?.Id;
             _jsonError = null;
             _jsonMode = false;
@@ -484,6 +536,235 @@
         catch (Exception ex)
         {
             _jsonError = $"JSON 解析失败：{ex.Message}";
+        }
+    }
+
+    private void RebindProtocolRuleIds(IReadOnlyList<ConfigFormSection> sections)
+    {
+        if (ProtocolRules.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var sec in sections)
+        {
+            RebindActionSteps(sec, sec.ReadAction);
+            RebindActionSteps(sec, sec.WriteAction);
+            RebindActionSteps(sec, sec.ExtraAction);
+        }
+    }
+
+    private void RebindActionSteps(ConfigFormSection sec, ConfigActionSpec? action)
+    {
+        if (action is null)
+        {
+            return;
+        }
+
+        foreach (var step in action.Steps)
+        {
+            if (string.IsNullOrWhiteSpace(step.ProtocolRuleId))
+            {
+                continue;
+            }
+
+            var resolved = ConfigFormMapper.ResolveProtocolRule(ProtocolRules, step.ProtocolRuleId, sec.ResponseRuleName);
+            if (resolved is not null)
+            {
+                step.ProtocolRuleId = resolved.Id;
+            }
+        }
+    }
+
+    private void ToggleKeyPicker(string fieldId)
+    {
+        if (string.Equals(_openKeyPickerFieldId, fieldId, StringComparison.Ordinal))
+        {
+            _openKeyPickerFieldId = null;
+            _keyPickerFilterActive = false;
+        }
+        else
+        {
+            _openKeyPickerFieldId = fieldId;
+            _keyPickerFilterActive = false;
+        }
+    }
+
+    private void CloseKeyPicker()
+    {
+        _openKeyPickerFieldId = null;
+        _keyPickerFilterActive = false;
+    }
+
+    private Task OnFieldKeyInputAsync(ConfigFormField field, ChangeEventArgs e)
+    {
+        _openKeyPickerFieldId = field.Id;
+        _keyPickerFilterActive = true;
+        return MutateAsync(() => field.FieldKey = e.Value?.ToString() ?? string.Empty);
+    }
+
+    private void OnFieldKeyKeyDown(KeyboardEventArgs e)
+    {
+        if (string.Equals(e.Key, "Escape", StringComparison.Ordinal))
+        {
+            CloseKeyPicker();
+        }
+    }
+
+    private Task SelectFieldKeyAsync(ConfigFormField field, ProtocolKeyHint hint)
+    {
+        _openKeyPickerFieldId = null;
+        _keyPickerFilterActive = false;
+        return MutateAsync(() =>
+        {
+            field.FieldKey = hint.ShortKey;
+            if (string.IsNullOrWhiteSpace(field.Label) || field.Label.StartsWith("参数 ", StringComparison.Ordinal))
+            {
+                field.Label = hint.Label;
+            }
+        });
+    }
+
+    private List<ProtocolKeyHint> FilterKeyHints(List<ProtocolKeyHint> allKeys, string? currentText)
+    {
+        if (!_keyPickerFilterActive || string.IsNullOrWhiteSpace(currentText))
+        {
+            return allKeys;
+        }
+
+        var keyword = currentText.Trim();
+        return allKeys
+            .Where(k =>
+                k.ShortKey.Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
+                k.FullKey.Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
+                k.Label.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+    }
+
+    private async Task CopyAiFormPromptAsync()
+    {
+        try
+        {
+            var prompt = BuildAiFormPrompt();
+            _jsModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/LinkStudio.UI/js/workbench.js");
+            await _jsModule.InvokeVoidAsync("copyTextToClipboard", prompt, false);
+            _aiPromptCopied = true;
+            StateHasChanged();
+            await Task.Delay(1600);
+            if (!_disposed)
+            {
+                _aiPromptCopied = false;
+                StateHasChanged();
+            }
+        }
+        catch
+        {
+            // 忽略剪贴板异常。
+        }
+    }
+
+    private string BuildAiFormPrompt()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("请为 LinkStudio 协议配置表单（ConfigFormWidget）生成一份可直接粘贴到「配置表单 → JSON 源码」的 JSON 配置。");
+        sb.AppendLine();
+        sb.AppendLine("## 输出要求");
+        sb.AppendLine("1. 仅输出合法的 JSON（顶层为 `ConfigFormSpec` 对象），不要夹杂多余解释。");
+        sb.AppendLine("2. `ProtocolRuleId` 请直接使用下方列出的当前画板真实规则 `Id`，`ResponseRuleName` 填写对应规则的 `Name`。");
+        sb.AppendLine("3. `Fields[].FieldKey` 支持直接写短键名（如 `devName`、`imei`、`mac`、`extraEnableLo`），无需写 `items[N].` 下标前缀，自动免疫 TLV 缺项或乱序；但在 `ReadAction/WriteAction` 的 `FixedFieldValues` 中，若协议包含循环数组（Repeat），请使用带 `[0]` 的完整路径（如 `items[0].key`、`items[0].reqKeys`）。");
+        sb.AppendLine("4. 位掩码开关卡片使用 `Layout: 1 (BitMatrix)`，每项 `Kind: 5 (Checkbox)` 并设置 `BitOffset`（0..31）；写入时会自动保留未在界面配置的保留高位。");
+        sb.AppendLine("5. 只读字段 `Kind: 0 (ReadOnlyText)` 可配 `DisplayFormat`：`0=Raw`、`1=UtcTimestamp`、`2=LocalTimestamp`、`3=DurationSeconds`。");
+        sb.AppendLine();
+        sb.AppendLine("## ConfigFormSpec JSON 结构参考");
+        sb.AppendLine("```json");
+        sb.AppendLine(@"{
+  ""ShowGlobalToolbar"": true,
+  ""Sections"": [
+    {
+      ""Title"": ""分组标题"",
+      ""Collapsible"": true,
+      ""DefaultCollapsed"": false,
+      ""Layout"": 0,
+      ""Columns"": 2,
+      ""ResponseRuleName"": ""规则名称"",
+      ""ReadAction"": {
+        ""Label"": ""READ"",
+        ""Steps"": [
+          {
+            ""ProtocolRuleId"": ""真实规则Id"",
+            ""FixedFieldValues"": { ""items[0].key"": ""0xF0"" },
+            ""DelayAfterMs"": 120
+          }
+        ],
+        ""TimeoutMs"": 3000
+      },
+      ""WriteAction"": null,
+      ""Fields"": [
+        {
+          ""Label"": ""显示名称"",
+          ""FieldKey"": ""短键名"",
+          ""Kind"": 0,
+          ""DisplayFormat"": 0,
+          ""BitOffset"": null,
+          ""Unit"": null,
+          ""Min"": 0,
+          ""Max"": 100,
+          ""Step"": 1
+        }
+      ]
+    }
+  ]
+}");
+        sb.AppendLine("```");
+        sb.AppendLine("枚举值速查：`Layout` 0=Form / 1=BitMatrix / 2=RepeatCards / 3=RepeatTable；`Kind` 0=ReadOnlyText / 1=Text / 2=Number / 3=Slider / 4=Select / 5=Checkbox / 6=BitGroupInline / 7=TimeHHmm；`DisplayFormat` 0=Raw / 1=UtcTimestamp / 2=LocalTimestamp / 3=DurationSeconds。");
+        sb.AppendLine();
+        sb.AppendLine("## 当前画板已加载的 .lp 协议规则");
+        if (ProtocolRules.Count == 0)
+        {
+            sb.AppendLine("（当前画板尚未导入 .lp 协议规则，请按我后续补充的协议字段说明生成。）");
+        }
+        else
+        {
+            foreach (var rule in ProtocolRules)
+            {
+                sb.AppendLine($"- 规则名称：`{rule.Name}` ｜ 真实 `ProtocolRuleId`：`{rule.Id}` ｜ 类型：`{rule.Kind}`");
+                var keys = ExtractRuleKeys(rule);
+                if (keys.Count > 0)
+                {
+                    sb.AppendLine("  可用字段：");
+                    foreach (var k in keys)
+                    {
+                        var labelPart = string.IsNullOrWhiteSpace(k.Label) || string.Equals(k.Label, k.ShortKey, StringComparison.OrdinalIgnoreCase)
+                            ? string.Empty
+                            : $"（{k.Label}）";
+                        var pathPart = string.Equals(k.FullKey, k.ShortKey, StringComparison.OrdinalIgnoreCase)
+                            ? $"`{k.ShortKey}`"
+                            : $"`{k.ShortKey}` / 完整路径 `{k.FullKey}`";
+                        sb.AppendLine($"  - {pathPart}{labelPart}");
+                    }
+                }
+            }
+        }
+
+        sb.AppendLine();
+        sb.AppendLine("## 我的表单需求");
+        sb.AppendLine("（请在此补充你希望分组的卡片、哪些只读、哪些可写、以及具体的读写查询参数）");
+        return sb.ToString();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        if (_jsModule is not null)
+        {
+            try
+            {
+                await _jsModule.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+                // 忽略断开异常。
+            }
         }
     }
 
@@ -648,44 +929,62 @@
         return list;
     }
 
-    private sealed record ProtocolKeyHint(string Key, string Label);
+    private sealed record ProtocolKeyHint(string FullKey, string ShortKey, string Label);
 
     private List<ProtocolKeyHint> GetBoundProtocolKeys(ConfigFormSection sec)
     {
-        var ruleIds = new HashSet<string>(StringComparer.Ordinal);
-        if (sec.ReadAction?.Steps.FirstOrDefault()?.ProtocolRuleId is { Length: > 0 } readId)
+        var rules = new List<CustomProtocolRule>();
+        var addedIds = new HashSet<string>(StringComparer.Ordinal);
+
+        void TryAddRule(string? idOrName)
         {
-            ruleIds.Add(readId);
+            var resolved = ConfigFormMapper.ResolveProtocolRule(ProtocolRules, idOrName, sec.ResponseRuleName);
+            if (resolved is not null && addedIds.Add(resolved.Id))
+            {
+                rules.Add(resolved);
+            }
         }
 
-        if (sec.WriteAction?.Steps.FirstOrDefault()?.ProtocolRuleId is { Length: > 0 } writeId)
+        TryAddRule(sec.ReadAction?.Steps.FirstOrDefault()?.ProtocolRuleId);
+        TryAddRule(sec.WriteAction?.Steps.FirstOrDefault()?.ProtocolRuleId);
+        if (rules.Count == 0 && !string.IsNullOrWhiteSpace(sec.ResponseRuleName))
         {
-            ruleIds.Add(writeId);
+            TryAddRule(sec.ResponseRuleName);
         }
 
         var result = new List<ProtocolKeyHint>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var ruleId in ruleIds)
+        foreach (var rule in rules)
         {
-            var rule = ProtocolRules.FirstOrDefault(r => string.Equals(r.Id, ruleId, StringComparison.Ordinal));
-            if (rule is null)
+            foreach (var hint in ExtractRuleKeys(rule))
             {
-                continue;
-            }
-
-            if (rule.Kind == CustomProtocolKind.BinaryFrame && rule.BinaryNodes is { Count: > 0 })
-            {
-                CollectBinaryKeys(rule.BinaryNodes, string.Empty, result, seen);
-            }
-            else if (rule.Kind == CustomProtocolKind.TextDelimited && rule.TextColumns is { Count: > 0 })
-            {
-                foreach (var col in rule.TextColumns)
+                if (seen.Add(hint.FullKey))
                 {
-                    if (!string.IsNullOrWhiteSpace(col.Key) && seen.Add(col.Key))
-                    {
-                        result.Add(new ProtocolKeyHint(col.Key, col.Key));
-                    }
+                    result.Add(hint);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    private static List<ProtocolKeyHint> ExtractRuleKeys(CustomProtocolRule rule)
+    {
+        var result = new List<ProtocolKeyHint>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (rule.Kind == CustomProtocolKind.BinaryFrame && rule.BinaryNodes is { Count: > 0 })
+        {
+            CollectBinaryKeys(rule.BinaryNodes, string.Empty, result, seen);
+        }
+        else if (rule.Kind == CustomProtocolKind.TextDelimited && rule.TextColumns is { Count: > 0 })
+        {
+            foreach (var col in rule.TextColumns)
+            {
+                if (!string.IsNullOrWhiteSpace(col.Key) && seen.Add(col.Key))
+                {
+                    result.Add(new ProtocolKeyHint(col.Key, col.Key, col.Key));
                 }
             }
         }
@@ -716,7 +1015,8 @@
                 case BinaryNodeKind.Bytes:
                     if (!string.IsNullOrWhiteSpace(fullKey) && seen.Add(fullKey))
                     {
-                        result.Add(new ProtocolKeyHint(fullKey, string.IsNullOrWhiteSpace(node.Name) ? node.Key : node.Name));
+                        var shortKey = string.IsNullOrWhiteSpace(node.Key) ? fullKey : node.Key;
+                        result.Add(new ProtocolKeyHint(fullKey, shortKey, string.IsNullOrWhiteSpace(node.Name) ? shortKey : node.Name));
                     }
                     break;
 
@@ -726,7 +1026,8 @@
                         var bitKey = string.IsNullOrWhiteSpace(prefix) ? bit.Key : $"{prefix}.{bit.Key}";
                         if (!string.IsNullOrWhiteSpace(bitKey) && seen.Add(bitKey))
                         {
-                            result.Add(new ProtocolKeyHint(bitKey, string.IsNullOrWhiteSpace(bit.Name) ? bit.Key : bit.Name));
+                            var shortBitKey = string.IsNullOrWhiteSpace(bit.Key) ? bitKey : bit.Key;
+                            result.Add(new ProtocolKeyHint(bitKey, shortBitKey, string.IsNullOrWhiteSpace(bit.Name) ? shortBitKey : bit.Name));
                         }
                     }
                     break;
