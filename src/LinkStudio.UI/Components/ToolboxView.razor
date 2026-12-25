@@ -1,0 +1,1296 @@
+@using System.Buffers.Binary
+@using System.Globalization
+@using System.Text
+@using LinkStudio.Core.Helper
+@using LinkStudio.Core.Workspaces
+@using Microsoft.JSInterop
+@implements IAsyncDisposable
+
+<div class="ls-toolbox-layout">
+    <!-- 左侧工具导航栏：与全局设置一致的纵向侧栏，便于后续持续扩充工具 -->
+    <aside class="ls-toolbox-nav" aria-label="实用工具目录">
+        <h2 class="ls-toolbox-nav-title">实用工具箱</h2>
+        <p class="ls-scope-caption">嵌入式日常调试辅助 · 切页保留输入</p>
+
+        <nav class="ls-toolbox-nav-list" role="tablist" aria-orientation="vertical" aria-label="实用工具切换">
+            @foreach (var tab in _tabs)
+            {
+                var tabId = tab.Id;
+                <button type="button"
+                        role="tab"
+                        aria-selected="@(_activeTab == tabId)"
+                        class="ls-toolbox-nav-item @(_activeTab == tabId ? "is-active" : string.Empty)"
+                        @onclick="() => SelectTab(tabId)">
+                    <span class="ls-settings-nav-dot"></span>
+                    <span class="ls-toolbox-nav-text">
+                        <strong>@tab.Title</strong>
+                        <small>@tab.Hint</small>
+                    </span>
+                </button>
+            }
+        </nav>
+
+        @if (!string.IsNullOrEmpty(_copyToast))
+        {
+            <div class="ls-toolbox-toast ls-mono">@_copyToast</div>
+        }
+    </aside>
+
+    <div class="ls-toolbox-body">
+        @if (_activeTab == "crc")
+        {
+            var parseOk = ToolboxHelper.TryParseFlexibleHex(_crcHexInput, out var rawBytes, out var hexError);
+            var sliceStart = rawBytes.Length > 0 ? Math.Clamp(_crcStart, 0, rawBytes.Length - 1) : 0;
+            var sliceEnd = rawBytes.Length > 0
+                ? (_crcEnd.HasValue ? Math.Clamp(_crcEnd.Value, sliceStart, rawBytes.Length - 1) : rawBytes.Length - 1)
+                : 0;
+            var sliceSpan = parseOk && rawBytes.Length > 0 && sliceStart <= sliceEnd
+                ? rawBytes.AsSpan(sliceStart, sliceEnd - sliceStart + 1)
+                : ReadOnlySpan<byte>.Empty;
+            var computed = parseOk && !sliceSpan.IsEmpty ? ToolboxHelper.ComputeAllChecksums(sliceSpan) : [];
+
+            <section class="ls-tb-card">
+                <div class="ls-tb-card-head">
+                    <div>
+                        <h3>CRC / 帧校验一键计算</h3>
+                        <p>支持空格、无空格、逗号或 C 数组格式（如 <code>0x01, 0x02, 0x03</code>），一次给出全部 11 种常用算法的大端/小端结果。</p>
+                    </div>
+                    <div class="ls-tb-head-actions">
+                        <span class="ls-tb-pill ls-mono">共 @rawBytes.Length 字节@(sliceSpan.Length > 0 && sliceSpan.Length != rawBytes.Length ? $" · 计算 {sliceSpan.Length} 字节" : string.Empty)</span>
+                        <button type="button" class="ls-btn-subtle" @onclick="ClearCrc">清空</button>
+                    </div>
+                </div>
+
+                <textarea class="ls-input ls-mono ls-tb-textarea"
+                          rows="3"
+                          spellcheck="false"
+                          placeholder="粘贴 HEX 数据，如：31 32 33 34 35 或 AA 55 01 02 03 04"
+                          value="@_crcHexInput"
+                          @oninput="OnCrcHexInput"></textarea>
+
+                @if (!parseOk && !string.IsNullOrWhiteSpace(hexError))
+                {
+                    <div class="ls-sample-result is-bad ls-mono">@hexError</div>
+                }
+
+                <div class="ls-tb-inline-grid">
+                    <label class="ls-proto-field">
+                        <span>起始字节下标（0 起）</span>
+                        <input class="ls-input ls-mono" type="number" min="0" value="@_crcStart" @oninput="OnCrcStartInput" />
+                    </label>
+                    <label class="ls-proto-field">
+                        <span>结束字节下标（留空到末尾）</span>
+                        <input class="ls-input ls-mono"
+                               type="number"
+                               min="0"
+                               placeholder="@(rawBytes.Length > 0 ? (rawBytes.Length - 1).ToString(CultureInfo.InvariantCulture) : "末尾")"
+                               value="@(_crcEnd?.ToString(CultureInfo.InvariantCulture) ?? string.Empty)"
+                               @oninput="OnCrcEndInput" />
+                    </label>
+                    <label class="ls-proto-field">
+                        <span>期望值反查算法（支持大/小端 HEX 或十进制）</span>
+                        <input class="ls-input ls-mono"
+                               type="text"
+                               placeholder="如 12 34 或 0x1234"
+                               value="@_crcExpectInput"
+                               @oninput="e => _crcExpectInput = e.Value?.ToString() ?? string.Empty" />
+                    </label>
+                </div>
+
+                @if (rawBytes.Length > 0)
+                {
+                    <div class="ls-hex-byte-strip ls-mono" aria-label="字节下标预览">
+                        @for (var i = 0; i < rawBytes.Length; i++)
+                        {
+                            var idx = i;
+                            var inRange = idx >= sliceStart && idx <= sliceEnd;
+                            <span class="ls-hex-byte-chip @(inRange ? "is-in-range" : "is-out-range")"
+                                  title="@($"[{idx}] 0x{rawBytes[idx]:X2}")">
+                                <small>@idx</small>
+                                <strong>@rawBytes[idx].ToString("X2")</strong>
+                            </span>
+                        }
+                    </div>
+                }
+
+                @if (computed.Count > 0)
+                {
+                    <div class="ls-tb-crc-grid">
+                        @foreach (var item in computed)
+                        {
+                            var matched = ToolboxHelper.ChecksumMatchesExpected(item, _crcExpectInput);
+                            var beHex = item.BigEndianHex;
+                            var leHex = item.LittleEndianHex;
+                            <div class="ls-tb-crc-item @(matched ? "is-matched" : string.Empty)">
+                                <div class="ls-tb-crc-item-head">
+                                    <strong>@item.Name</strong>
+                                    @if (matched)
+                                    {
+                                        <span class="ls-rule-state-pill is-on">匹配 ✓</span>
+                                    }
+                                </div>
+                                <div class="ls-tb-crc-vals ls-mono">
+                                    <button type="button"
+                                            class="ls-tb-copy-chip"
+                                            title="点击复制大端 HEX（高字节在前）"
+                                            @onclick='() => CopyTextAsync(beHex, $"{item.Name} 大端 HEX")'>
+                                        <span class="ls-tb-chip-tag">BE</span>
+                                        <span>@beHex</span>
+                                    </button>
+                                    @if (item.ByteSize > 1)
+                                    {
+                                        <button type="button"
+                                                class="ls-tb-copy-chip"
+                                                title="点击复制小端 HEX（低字节在前）"
+                                                @onclick='() => CopyTextAsync(leHex, $"{item.Name} 小端 HEX")'>
+                                            <span class="ls-tb-chip-tag">LE</span>
+                                            <span>@leHex</span>
+                                        </button>
+                                    }
+                                </div>
+                                <div class="ls-tb-crc-dec ls-mono">0x@item.Value.ToString(item.ByteSize == 1 ? "X2" : (item.ByteSize == 2 ? "X4" : "X8")) · DEC @item.DecimalText</div>
+                            </div>
+                        }
+                    </div>
+                }
+            </section>
+        }
+        else if (_activeTab == "hex")
+        {
+            var hexOk = ToolboxHelper.TryParseFlexibleHex(_convHexInput, out var convBytes, out var convErr);
+            var compactHex = hexOk ? Convert.ToHexString(convBytes) : string.Empty;
+            var spacedHex = hexOk ? ToolboxHelper.FormatSpacedHex(convBytes) : string.Empty;
+            var cArrayHex = hexOk ? ToolboxHelper.FormatCArrayHex(convBytes) : string.Empty;
+            var decodedRows = hexOk && convBytes.Length > 0 ? ToolboxHelper.DecodeNumericScalars(convBytes) : [];
+            var encodedRows = ToolboxHelper.EncodeNumericScalar(_numEncodeInput);
+
+            <section class="ls-tb-card">
+                <div class="ls-tb-card-head">
+                    <div>
+                        <h3>HEX ↔ ASCII / UTF-8 双向互转</h3>
+                        <p>任意修改左侧 HEX 或右侧文本，另一侧立即同步更新。</p>
+                    </div>
+                    <div class="ls-tb-head-actions">
+                        <span class="ls-tb-pill ls-mono">@convBytes.Length 字节</span>
+                        <button type="button" class="ls-btn-subtle" disabled="@(convBytes.Length == 0)" @onclick='() => CopyTextAsync(spacedHex, "空格 HEX")'>复制 HEX</button>
+                        <button type="button" class="ls-btn-subtle" disabled="@(convBytes.Length == 0)" @onclick='() => CopyTextAsync(compactHex, "紧凑 HEX")'>无空格 HEX</button>
+                        <button type="button" class="ls-btn-subtle" disabled="@(convBytes.Length == 0)" @onclick='() => CopyTextAsync(cArrayHex, "C 数组")'>复制 C 数组</button>
+                    </div>
+                </div>
+
+                <div class="ls-tb-split-2">
+                    <label class="ls-proto-field">
+                        <span>HEX 字节串（支持 0x / 逗号 / C 数组）</span>
+                        <textarea class="ls-input ls-mono ls-tb-textarea"
+                                  rows="4"
+                                  spellcheck="false"
+                                  placeholder="如：31 32 33 34 35"
+                                  value="@_convHexInput"
+                                  @oninput="OnConvHexInput"></textarea>
+                    </label>
+                    <label class="ls-proto-field">
+                        <span>UTF-8 / ASCII 文本</span>
+                        <textarea class="ls-input ls-mono ls-tb-textarea"
+                                  rows="4"
+                                  spellcheck="false"
+                                  placeholder="如：12345 或 AT+VER"
+                                  value="@_convTextInput"
+                                  @oninput="OnConvTextInput"></textarea>
+                    </label>
+                </div>
+
+                @if (!hexOk && !string.IsNullOrWhiteSpace(convErr))
+                {
+                    <div class="ls-sample-result is-bad ls-mono">@convErr</div>
+                }
+            </section>
+
+            <div class="ls-tb-split-2">
+                <section class="ls-tb-card">
+                    <div class="ls-tb-card-head">
+                        <div>
+                            <h3>HEX → 数值解码（自动取上方前 1~8 字节）</h3>
+                            <p>点击任意结果即可一键复制，小端（LE）与大端（BE）同屏对照。</p>
+                        </div>
+                    </div>
+
+                    @if (decodedRows.Count == 0)
+                    {
+                        <div class="ls-tb-empty">在上方输入至少 1 字节 HEX（如 <code>00 00 80 3F</code> 或 <code>12 34 56 78</code>）即可实时解码。</div>
+                    }
+                    else
+                    {
+                        <table class="ls-tb-table ls-mono">
+                            <thead>
+                                <tr>
+                                    <th>类型</th>
+                                    <th>小端（LE）</th>
+                                    <th>大端（BE）</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var row in decodedRows)
+                                {
+                                    var leVal = row.LittleEndianValue;
+                                    var beVal = row.BigEndianValue;
+                                    <tr>
+                                        <td><strong>@row.TypeName</strong></td>
+                                        <td>
+                                            <button type="button" class="ls-tb-cell-btn" title="点击复制" @onclick='() => CopyTextAsync(leVal, $"{row.TypeName} LE")'>@leVal</button>
+                                        </td>
+                                        <td>
+                                            <button type="button" class="ls-tb-cell-btn" title="点击复制" @onclick='() => CopyTextAsync(beVal, $"{row.TypeName} BE")'>@beVal</button>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                </section>
+
+                <section class="ls-tb-card">
+                    <div class="ls-tb-card-head">
+                        <div>
+                            <h3>数值 → HEX 字节编码</h3>
+                            <p>输入任意整数或浮点数，快速查看各类型的 LE / BE 字节排布。</p>
+                        </div>
+                    </div>
+
+                    <input class="ls-input ls-mono"
+                           type="text"
+                           placeholder="输入十进制整数或小数，如 3.14、-120、65535"
+                           value="@_numEncodeInput"
+                           @oninput="e => _numEncodeInput = e.Value?.ToString() ?? string.Empty" />
+
+                    @if (encodedRows.Count == 0)
+                    {
+                        <div class="ls-tb-empty">输入有效数值后自动生成小端与大端 HEX。</div>
+                    }
+                    else
+                    {
+                        <table class="ls-tb-table ls-mono">
+                            <thead>
+                                <tr>
+                                    <th>类型</th>
+                                    <th>小端（LE）</th>
+                                    <th>大端（BE）</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var row in encodedRows)
+                                {
+                                    var leHex = row.LittleEndianHex;
+                                    var beHex = row.BigEndianHex;
+                                    <tr>
+                                        <td><strong>@row.TypeName</strong></td>
+                                        <td>
+                                            <button type="button" class="ls-tb-cell-btn" title="点击复制" @onclick='() => CopyTextAsync(leHex, $"{row.TypeName} LE HEX")'>@leHex</button>
+                                        </td>
+                                        <td>
+                                            <button type="button" class="ls-tb-cell-btn" title="点击复制" @onclick='() => CopyTextAsync(beHex, $"{row.TypeName} BE HEX")'>@beHex</button>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                </section>
+            </div>
+        }
+        else if (_activeTab == "time")
+        {
+            var nowSec = _now.ToUnixTimeSeconds();
+            var nowMs = _now.ToUnixTimeMilliseconds();
+            var customOffset = TimeSpan.FromMinutes(_customTzOffsetMinutes);
+            var customTzLabel = FormatCustomTzLabel(_customTzOffsetMinutes, _tzStepIs15Min);
+            var tsParsed = ToolboxHelper.TryParseUnixTimestamp(_tsInput, null, out var tsDto, out var tsIsMs);
+            var dtParsed = TryParseDateTimeInput(_dtInput, _dtZoneMode, customOffset, out var dtDto);
+            var durSecParsed = long.TryParse(_durSecondsInput.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var durSecVal) && durSecVal >= 0;
+
+            <section class="ls-tb-card">
+                <div class="ls-tb-now-bar">
+                    <div class="ls-tb-now-item">
+                        <span class="ls-tb-now-label">当前本地时间</span>
+                        <strong class="ls-mono">@_now.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</strong>
+                    </div>
+                    <div class="ls-tb-now-item">
+                        <span class="ls-tb-now-label">当前 UTC 时间</span>
+                        <strong class="ls-mono">@_now.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss")</strong>
+                    </div>
+                    <div class="ls-tb-now-item">
+                        <span class="ls-tb-now-label">Unix 秒（10 位）</span>
+                        <button type="button" class="ls-tb-copy-chip ls-mono" @onclick='() => CopyTextAsync(nowSec.ToString(CultureInfo.InvariantCulture), "Unix 秒")'>@nowSec</button>
+                    </div>
+                    <div class="ls-tb-now-item">
+                        <span class="ls-tb-now-label">Unix 毫秒（13 位）</span>
+                        <button type="button" class="ls-tb-copy-chip ls-mono" @onclick='() => CopyTextAsync(nowMs.ToString(CultureInfo.InvariantCulture), "Unix 毫秒")'>@nowMs</button>
+                    </div>
+                    <button type="button" class="ls-btn-subtle is-accent" @onclick="FillCurrentTime">填入当前时间</button>
+                </div>
+
+                <div class="ls-tb-tz-bar">
+                    <span class="ls-tb-tz-title">自定义时区换算</span>
+                    <LinkSelect TValue="bool"
+                                Options="_tzStepModeOptions"
+                                Value="_tzStepIs15Min"
+                                ValueChanged="OnTzStepModeChanged"
+                                CssClass="ls-tb-tz-step-select"
+                                AriaLabel="时区步进格式" />
+                    <LinkSelect TValue="int"
+                                Options="GetCurrentTimezoneOptions()"
+                                Value="_customTzOffsetMinutes"
+                                ValueChanged="OnCustomTzOffsetChanged"
+                                CssClass="ls-tb-tz-value-select"
+                                IsMono="true"
+                                AriaLabel="选择目标时区" />
+                    <span class="ls-tb-tz-now ls-mono">
+                        当前对应：<strong>@_now.ToOffset(customOffset).ToString("yyyy-MM-dd HH:mm:ss")</strong>
+                    </span>
+                </div>
+            </section>
+
+            <div class="ls-tb-split-2">
+                <section class="ls-tb-card">
+                    <div class="ls-tb-card-head">
+                        <div>
+                            <h3>Unix 时间戳 → 日期时间</h3>
+                            <p>自动识别 10 位秒 / 13 位毫秒，也支持 <code>0x</code> 十六进制（如 <code>0x6553F100</code>）。</p>
+                        </div>
+                    </div>
+
+                    <input class="ls-input ls-mono"
+                           type="text"
+                           placeholder="如 1700000000 或 0x6553F100"
+                           value="@_tsInput"
+                           @oninput="e => _tsInput = e.Value?.ToString() ?? string.Empty" />
+
+                    @if (tsParsed)
+                    {
+                        var sec32 = unchecked((uint)tsDto.ToUnixTimeSeconds());
+                        var (beHex, leHex) = ToolboxHelper.FormatEndianHex(sec32, 4);
+                        var fmt = tsIsMs ? "yyyy-MM-dd HH:mm:ss.fff" : "yyyy-MM-dd HH:mm:ss";
+                        var localStr = tsDto.ToLocalTime().ToString(fmt);
+                        var utcStr = tsDto.UtcDateTime.ToString(fmt);
+                        var customStr = tsDto.ToOffset(customOffset).ToString(fmt);
+                        <div class="ls-tb-kv-list ls-mono">
+                            <div class="ls-tb-kv-row">
+                                <span>识别精度</span>
+                                <strong>@(tsIsMs ? "毫秒（ms）" : "秒（s）")</strong>
+                            </div>
+                            <div class="ls-tb-kv-row">
+                                <span>本地时间</span>
+                                <button type="button" class="ls-tb-cell-btn" title="点击复制" @onclick='() => CopyTextAsync(localStr, "本地时间")'>@localStr</button>
+                            </div>
+                            <div class="ls-tb-kv-row">
+                                <span>UTC 时间</span>
+                                <button type="button" class="ls-tb-cell-btn" title="点击复制" @onclick='() => CopyTextAsync(utcStr, "UTC 时间")'>@utcStr</button>
+                            </div>
+                            <div class="ls-tb-kv-row">
+                                <span>指定时区（@customTzLabel）</span>
+                                <button type="button" class="ls-tb-cell-btn" title="点击复制" @onclick='() => CopyTextAsync(customStr, "指定时区时间")'>@customStr</button>
+                            </div>
+                            <div class="ls-tb-kv-row">
+                                <span>UInt32 小端 / 大端</span>
+                                <div class="ls-tb-inline-chips">
+                                    <button type="button" class="ls-tb-copy-chip" @onclick='() => CopyTextAsync(leHex, "时间戳 LE HEX")'><span class="ls-tb-chip-tag">LE</span>@leHex</button>
+                                    <button type="button" class="ls-tb-copy-chip" @onclick='() => CopyTextAsync(beHex, "时间戳 BE HEX")'><span class="ls-tb-chip-tag">BE</span>@beHex</button>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                    else if (!string.IsNullOrWhiteSpace(_tsInput))
+                    {
+                        <div class="ls-sample-result is-bad ls-mono">无法识别的时间戳格式。</div>
+                    }
+                </section>
+
+                <section class="ls-tb-card">
+                    <div class="ls-tb-card-head">
+                        <div>
+                            <h3>日期时间 → Unix 时间戳</h3>
+                            <p>点击右侧时区按钮会直接将输入框中的时间换算到对应时区。</p>
+                        </div>
+                        <div class="ls-tb-seg">
+                            <button type="button" class="ls-btn-subtle @(_dtZoneMode == DtZoneMode.Local ? "is-accent" : string.Empty)" @onclick="() => SwitchDtZoneMode(DtZoneMode.Local)">本地</button>
+                            <button type="button" class="ls-btn-subtle @(_dtZoneMode == DtZoneMode.Utc ? "is-accent" : string.Empty)" @onclick="() => SwitchDtZoneMode(DtZoneMode.Utc)">UTC</button>
+                            <button type="button" class="ls-btn-subtle @(_dtZoneMode == DtZoneMode.Custom ? "is-accent" : string.Empty)" title="@($"切换为自定义时区 {customTzLabel}")" @onclick="() => SwitchDtZoneMode(DtZoneMode.Custom)">指定时区</button>
+                        </div>
+                    </div>
+
+                    <input class="ls-input ls-mono"
+                           type="text"
+                           placeholder="如 2026-12-25 12:00:00"
+                           value="@_dtInput"
+                           @oninput="e => _dtInput = e.Value?.ToString() ?? string.Empty" />
+
+                    @if (dtParsed)
+                    {
+                        var secVal = dtDto.ToUnixTimeSeconds();
+                        var msVal = dtDto.ToUnixTimeMilliseconds();
+                        var (beHex, leHex) = ToolboxHelper.FormatEndianHex(unchecked((uint)secVal), 4);
+                        <div class="ls-tb-kv-list ls-mono">
+                            <div class="ls-tb-kv-row">
+                                <span>Unix 秒</span>
+                                <button type="button" class="ls-tb-cell-btn" title="点击复制" @onclick='() => CopyTextAsync(secVal.ToString(CultureInfo.InvariantCulture), "Unix 秒")'>@secVal</button>
+                            </div>
+                            <div class="ls-tb-kv-row">
+                                <span>Unix 毫秒</span>
+                                <button type="button" class="ls-tb-cell-btn" title="点击复制" @onclick='() => CopyTextAsync(msVal.ToString(CultureInfo.InvariantCulture), "Unix 毫秒")'>@msVal</button>
+                            </div>
+                            <div class="ls-tb-kv-row">
+                                <span>对应 UTC / 本地</span>
+                                <span class="ls-tb-dt-sub">@dtDto.UtcDateTime.ToString("HH:mm:ss") UTC · @dtDto.ToLocalTime().ToString("HH:mm:ss") 本地</span>
+                            </div>
+                            <div class="ls-tb-kv-row">
+                                <span>UInt32 小端 / 大端</span>
+                                <div class="ls-tb-inline-chips">
+                                    <button type="button" class="ls-tb-copy-chip" @onclick='() => CopyTextAsync(leHex, "时间戳 LE HEX")'><span class="ls-tb-chip-tag">LE</span>@leHex</button>
+                                    <button type="button" class="ls-tb-copy-chip" @onclick='() => CopyTextAsync(beHex, "时间戳 BE HEX")'><span class="ls-tb-chip-tag">BE</span>@beHex</button>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                    else if (!string.IsNullOrWhiteSpace(_dtInput))
+                    {
+                        <div class="ls-sample-result is-bad ls-mono">日期格式无效，示例：2026-12-25 12:00:00</div>
+                    }
+                </section>
+            </div>
+
+            <section class="ls-tb-card">
+                <div class="ls-tb-card-head">
+                    <div>
+                        <h3>秒数 ↔ 运行时长换算</h3>
+                        <p>快速换算设备运行时长、定时周期等秒级参数。</p>
+                    </div>
+                </div>
+
+                <div class="ls-tb-duration-row">
+                    <label class="ls-proto-field">
+                        <span>总秒数（秒）</span>
+                        <input class="ls-input ls-mono"
+                               type="number"
+                               min="0"
+                               placeholder="如 3661"
+                               value="@_durSecondsInput"
+                               @oninput="OnDurationSecondsInput" />
+                    </label>
+                    <div class="ls-tb-duration-eq">=</div>
+                    <div class="ls-tb-dhms-inputs">
+                        <label class="ls-proto-field">
+                            <span>天</span>
+                            <input class="ls-input ls-mono" type="number" min="0" value="@_durDays" @oninput="e => OnDhmsChanged(e, 0)" />
+                        </label>
+                        <label class="ls-proto-field">
+                            <span>时</span>
+                            <input class="ls-input ls-mono" type="number" min="0" value="@_durHours" @oninput="e => OnDhmsChanged(e, 1)" />
+                        </label>
+                        <label class="ls-proto-field">
+                            <span>分</span>
+                            <input class="ls-input ls-mono" type="number" min="0" value="@_durMinutes" @oninput="e => OnDhmsChanged(e, 2)" />
+                        </label>
+                        <label class="ls-proto-field">
+                            <span>秒</span>
+                            <input class="ls-input ls-mono" type="number" min="0" value="@_durSecs" @oninput="e => OnDhmsChanged(e, 3)" />
+                        </label>
+                    </div>
+                    @if (durSecParsed)
+                    {
+                        var formatted = ConfigFormMapper.FormatDurationSeconds(durSecVal);
+                        <button type="button" class="ls-tb-copy-chip ls-mono" title="点击复制格式化时长" @onclick='() => CopyTextAsync(formatted, "格式化时长")'>
+                            @formatted
+                        </button>
+                    }
+                </div>
+            </section>
+        }
+        else if (_activeTab == "json")
+        {
+            var jsonLineCount = Math.Max(CountLines(_jsonInput), _jsonErrorLine ?? 1);
+            <section class="ls-tb-card ls-tb-card-fill">
+                <div class="ls-tb-card-head">
+                    <div>
+                        <h3>JSON 格式化 / 压缩 / 校验</h3>
+                        <p>支持带注释与尾随逗号的宽松解析，出错时直接高亮对应行号并给出中文定位提示。</p>
+                    </div>
+                    <div class="ls-tb-head-actions">
+                        <button type="button" class="ls-btn-subtle is-accent" @onclick="() => RunJsonFormat(indented: true)">美化</button>
+                        <button type="button" class="ls-btn-subtle" @onclick="() => RunJsonFormat(indented: false)">压缩</button>
+                        <button type="button" class="ls-btn-subtle" @onclick="RunJsonEscape">转义</button>
+                        <button type="button" class="ls-btn-subtle" @onclick="RunJsonUnescape">去转义</button>
+                        <button type="button" class="ls-btn-subtle" disabled="@string.IsNullOrEmpty(_jsonInput)" @onclick='() => CopyTextAsync(_jsonInput, "JSON")'>复制</button>
+                        <button type="button" class="ls-btn-subtle" @onclick="ClearJson">清空</button>
+                    </div>
+                </div>
+
+                @if (!string.IsNullOrEmpty(_jsonNotice))
+                {
+                    @if (_jsonNoticeIsError)
+                    {
+                        <div class="ls-tb-json-error-banner" role="alert">
+                            <div class="ls-tb-json-error-main">
+                                <span class="ls-tb-json-error-badge">语法错误</span>
+                                @if (_jsonErrorLine.HasValue)
+                                {
+                                    <span class="ls-tb-json-error-loc ls-mono">第 @_jsonErrorLine 行@(_jsonErrorColumn.HasValue ? $" · 第 {_jsonErrorColumn} 列" : string.Empty)</span>
+                                }
+                                <strong>@_jsonNotice</strong>
+                            </div>
+                            @if (!string.IsNullOrEmpty(_jsonRawErrorDetail) && !_jsonNotice.Contains(_jsonRawErrorDetail, StringComparison.Ordinal))
+                            {
+                                <div class="ls-tb-json-error-detail ls-mono">@_jsonRawErrorDetail</div>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="ls-sample-result is-ok ls-mono">@_jsonNotice</div>
+                    }
+                }
+
+                <div class="ls-tb-json-editor-wrap @(_jsonNoticeIsError ? "is-error" : string.Empty)">
+                    <div class="ls-tb-json-gutter ls-mono" aria-hidden="true">
+                        @for (var lineNo = 1; lineNo <= jsonLineCount; lineNo++)
+                        {
+                            var isErrLine = _jsonNoticeIsError && _jsonErrorLine == lineNo;
+                            <div class="ls-tb-json-line-no @(isErrLine ? "is-error-line" : string.Empty)">@lineNo</div>
+                        }
+                    </div>
+                    <textarea class="ls-mono ls-tb-json-area"
+                              rows="18"
+                              wrap="off"
+                              spellcheck="false"
+                              onscroll="if (this.previousElementSibling) this.previousElementSibling.scrollTop = this.scrollTop;"
+                              placeholder='在此粘贴 JSON，例如：{"id":1,"name":"demo","enabled":true}'
+                              value="@_jsonInput"
+                              @oninput="OnJsonTextInput"></textarea>
+                </div>
+            </section>
+        }
+        else if (_activeTab == "bit")
+        {
+            var (beHex, leHex) = ToolboxHelper.FormatEndianHex(_bitValue, 4);
+            var setBits = GetSetBitIndices(_bitValue);
+
+            <section class="ls-tb-card">
+                <div class="ls-tb-card-head">
+                    <div>
+                        <h3>进制 &amp; 32 位寄存器 / Bit 位计算器</h3>
+                        <p>任意编辑下方进制框或直接点击 32 个 Bit 格子，全部数值与大/小端 HEX 实时联动。</p>
+                    </div>
+                    <div class="ls-tb-head-actions">
+                        <button type="button" class="ls-tb-copy-chip ls-mono" title="点击复制 UInt32 小端字节串" @onclick='() => CopyTextAsync(leHex, "UInt32 小端 HEX")'><span class="ls-tb-chip-tag">LE</span>@leHex</button>
+                        <button type="button" class="ls-tb-copy-chip ls-mono" title="点击复制 UInt32 大端字节串" @onclick='() => CopyTextAsync(beHex, "UInt32 大端 HEX")'><span class="ls-tb-chip-tag">BE</span>@beHex</button>
+                    </div>
+                </div>
+
+                <div class="ls-tb-radix-grid">
+                    <label class="ls-proto-field">
+                        <span>HEX（十六进制）</span>
+                        <input class="ls-input ls-mono" type="text" value="@_bitHexText" @oninput="OnBitHexInput" />
+                    </label>
+                    <label class="ls-proto-field">
+                        <span>DEC 无符号（UInt32）</span>
+                        <input class="ls-input ls-mono" type="text" value="@_bitUIntText" @oninput="OnBitUIntInput" />
+                    </label>
+                    <label class="ls-proto-field">
+                        <span>DEC 有符号（Int32）</span>
+                        <input class="ls-input ls-mono" type="text" value="@_bitIntText" @oninput="OnBitIntInput" />
+                    </label>
+                    <label class="ls-proto-field">
+                        <span>OCT（八进制）</span>
+                        <input class="ls-input ls-mono" type="text" value="@_bitOctText" @oninput="OnBitOctInput" />
+                    </label>
+                    <label class="ls-proto-field ls-tb-radix-bin">
+                        <span>BIN（32 位二进制）</span>
+                        <input class="ls-input ls-mono" type="text" value="@_bitBinText" @oninput="OnBitBinInput" />
+                    </label>
+                </div>
+
+                @if (!string.IsNullOrEmpty(_bitError))
+                {
+                    <div class="ls-sample-result is-bad ls-mono">@_bitError</div>
+                }
+
+                <div class="ls-tb-bit-ops">
+                    <button type="button" class="ls-btn-subtle" @onclick="() => SetBitValue(0u)">全 0</button>
+                    <button type="button" class="ls-btn-subtle" @onclick="() => SetBitValue(0xFFFFFFFFu)">全 1</button>
+                    <button type="button" class="ls-btn-subtle" @onclick="() => SetBitValue(~_bitValue)">按位取反 (~)</button>
+                    <button type="button" class="ls-btn-subtle" @onclick="() => SetBitValue(_bitValue << 1)">左移 &lt;&lt; 1</button>
+                    <button type="button" class="ls-btn-subtle" @onclick="() => SetBitValue(_bitValue >> 1)">右移 &gt;&gt; 1</button>
+                    <button type="button" class="ls-btn-subtle" @onclick="() => SetBitValue(ToolboxHelper.ReverseByteOrder32(_bitValue))">字节序反转 (LE↔BE)</button>
+                </div>
+
+                <div class="ls-tb-bit-bytes-grid">
+                    @for (var byteIdx = 3; byteIdx >= 0; byteIdx--)
+                    {
+                        var bVal = (byte)((_bitValue >> (byteIdx * 8)) & 0xFF);
+                        var highBit = byteIdx * 8 + 7;
+                        var lowBit = byteIdx * 8;
+                        <div class="ls-tb-bit-byte-group">
+                            <div class="ls-tb-bit-byte-head ls-mono">
+                                <span>Byte @byteIdx（bit @highBit..@lowBit）</span>
+                                <strong>0x@bVal.ToString("X2")</strong>
+                            </div>
+                            <div class="ls-tb-bit-cells">
+                                @for (var bit = highBit; bit >= lowBit; bit--)
+                                {
+                                    var bitCopy = bit;
+                                    var isOn = ((_bitValue >> bitCopy) & 1u) != 0;
+                                    <button type="button"
+                                            class="ls-tb-bit-cell @(isOn ? "is-on" : string.Empty) ls-mono"
+                                            title="@($"bit {bitCopy}（点击切换 0 / 1）")"
+                                            @onclick="() => ToggleBit(bitCopy)">
+                                        <span class="ls-tb-bit-idx">@bitCopy</span>
+                                        <strong class="ls-tb-bit-val">@(isOn ? "1" : "0")</strong>
+                                    </button>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+
+                <div class="ls-tb-set-bits-summary ls-mono">
+                    <span>已置 1 的位（共 @setBits.Count 个）：</span>
+                    <strong>@(setBits.Count == 0 ? "无" : string.Join(", ", setBits))</strong>
+                </div>
+            </section>
+        }
+    </div>
+</div>
+
+@code {
+    private sealed record ToolboxTabInfo(string Id, string Title, string Hint);
+
+    private static readonly ToolboxTabInfo[] _tabs =
+    [
+        new("crc", "CRC / 校验", "11 种算法 · BE/LE"),
+        new("hex", "HEX / 文本 / 数值", "双向互转 · 浮点解码"),
+        new("time", "时间戳 & 时长", "Unix / UTC / 秒数"),
+        new("json", "JSON 格式化", "美化 · 压缩 · 校验"),
+        new("bit", "进制 & 32 位 Bit", "多进制 · 寄存器点选")
+    ];
+
+    [Parameter]
+    public bool IsVisible { get; set; }
+
+    [Inject]
+    private IJSRuntime JS { get; set; } = default!;
+
+    private string _activeTab = "crc";
+    private IJSObjectReference? _jsModule;
+    private string? _copyToast;
+    private CancellationTokenSource? _toastCts;
+    private PeriodicTimer? _clockTimer;
+    private CancellationTokenSource? _clockCts;
+    private bool _disposed;
+
+    // Tab 1: CRC
+    private string _crcHexInput = "31 32 33 34 35";
+    private int _crcStart;
+    private int? _crcEnd;
+    private string _crcExpectInput = string.Empty;
+
+    // Tab 2: HEX / 文本 / 数值
+    private string _convHexInput = "31 32 33 34 35";
+    private string _convTextInput = "12345";
+    private string _numEncodeInput = "3.14";
+
+    // Tab 3: 时间戳 & 时长
+    private enum DtZoneMode { Local, Utc, Custom }
+
+    private static readonly IReadOnlyList<LinkSelect<bool>.SelectOption> _tzStepModeOptions =
+    [
+        new(true, "15 分钟档（嵌入式协议）"),
+        new(false, "1 小时档（标准时区）")
+    ];
+
+    private static readonly IReadOnlyList<LinkSelect<int>.SelectOption> _tz15MinOptions = BuildTimezoneOptions(stepMinutes: 15);
+    private static readonly IReadOnlyList<LinkSelect<int>.SelectOption> _tz60MinOptions = BuildTimezoneOptions(stepMinutes: 60);
+
+    private DateTimeOffset _now = DateTimeOffset.Now;
+    private string _tsInput = string.Empty;
+    private string _dtInput = string.Empty;
+    private DtZoneMode _dtZoneMode = DtZoneMode.Local;
+    private bool _tzStepIs15Min = true;
+    private int _customTzOffsetMinutes = (int)Math.Clamp(Math.Round(TimeZoneInfo.Local.BaseUtcOffset.TotalMinutes / 15.0) * 15, -720, 840);
+    private string _durSecondsInput = "3661";
+    private int _durDays;
+    private int _durHours = 1;
+    private int _durMinutes = 1;
+    private int _durSecs = 1;
+
+    // Tab 4: JSON
+    private string _jsonInput = string.Empty;
+    private string? _jsonNotice;
+    private string? _jsonRawErrorDetail;
+    private int? _jsonErrorLine;
+    private int? _jsonErrorColumn;
+    private bool _jsonNoticeIsError;
+
+    // Tab 5: 进制 & 32 位 Bit
+    private uint _bitValue = 0x00001234u;
+    private string _bitHexText = string.Empty;
+    private string _bitUIntText = string.Empty;
+    private string _bitIntText = string.Empty;
+    private string _bitOctText = string.Empty;
+    private string _bitBinText = string.Empty;
+    private string? _bitError;
+
+    protected override void OnInitialized()
+    {
+        _now = DateTimeOffset.Now;
+        _tsInput = _now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+        _dtInput = _now.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
+        SyncBitTextsFromValue();
+        StartClockLoop();
+    }
+
+    private void SelectTab(string tabId)
+    {
+        _activeTab = tabId;
+        if (tabId == "time")
+        {
+            _now = DateTimeOffset.Now;
+        }
+    }
+
+    private void StartClockLoop()
+    {
+        _clockCts = new CancellationTokenSource();
+        _clockTimer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        var ct = _clockCts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (await _clockTimer.WaitForNextTickAsync(ct))
+                {
+                    if (!_disposed && IsVisible && _activeTab == "time")
+                    {
+                        _now = DateTimeOffset.Now;
+                        await InvokeAsync(StateHasChanged);
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // 组件销毁时正常退出。
+            }
+        });
+    }
+
+    // ---- CRC ----
+    private void OnCrcHexInput(ChangeEventArgs e)
+    {
+        _crcHexInput = e.Value?.ToString() ?? string.Empty;
+        _crcEnd = null;
+    }
+
+    private void OnCrcStartInput(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var v))
+        {
+            _crcStart = Math.Max(0, v);
+        }
+    }
+
+    private void OnCrcEndInput(ChangeEventArgs e)
+    {
+        var text = e.Value?.ToString();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            _crcEnd = null;
+        }
+        else if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v))
+        {
+            _crcEnd = Math.Max(0, v);
+        }
+    }
+
+    private void ClearCrc()
+    {
+        _crcHexInput = string.Empty;
+        _crcStart = 0;
+        _crcEnd = null;
+        _crcExpectInput = string.Empty;
+    }
+
+    // ---- HEX / 文本 ----
+    private void OnConvHexInput(ChangeEventArgs e)
+    {
+        _convHexInput = e.Value?.ToString() ?? string.Empty;
+        if (ToolboxHelper.TryParseFlexibleHex(_convHexInput, out var bytes, out _))
+        {
+            _convTextInput = bytes.Length == 0 ? string.Empty : Encoding.UTF8.GetString(bytes);
+        }
+    }
+
+    private void OnConvTextInput(ChangeEventArgs e)
+    {
+        _convTextInput = e.Value?.ToString() ?? string.Empty;
+        var bytes = Encoding.UTF8.GetBytes(_convTextInput);
+        _convHexInput = ToolboxHelper.FormatSpacedHex(bytes);
+    }
+
+    // ---- 时间戳 & 时长 ----
+    private void FillCurrentTime()
+    {
+        _now = DateTimeOffset.Now;
+        _tsInput = _now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+        _dtInput = FormatDtoForZone(_now, _dtZoneMode, TimeSpan.FromMinutes(_customTzOffsetMinutes));
+    }
+
+    private void SwitchDtZoneMode(DtZoneMode targetMode)
+    {
+        if (_dtZoneMode == targetMode)
+        {
+            return;
+        }
+
+        var customOffset = TimeSpan.FromMinutes(_customTzOffsetMinutes);
+        if (TryParseDateTimeInput(_dtInput, _dtZoneMode, customOffset, out var parsed))
+        {
+            _dtInput = FormatDtoForZone(parsed, targetMode, customOffset);
+        }
+
+        _dtZoneMode = targetMode;
+    }
+
+    private void OnTzStepModeChanged(bool is15Min)
+    {
+        _tzStepIs15Min = is15Min;
+        if (!is15Min)
+        {
+            var snapped = (int)Math.Clamp(Math.Round(_customTzOffsetMinutes / 60.0) * 60, -720, 840);
+            OnCustomTzOffsetChanged(snapped);
+        }
+    }
+
+    private void OnCustomTzOffsetChanged(int newOffsetMinutes)
+    {
+        if (_customTzOffsetMinutes == newOffsetMinutes)
+        {
+            return;
+        }
+
+        var oldOffset = TimeSpan.FromMinutes(_customTzOffsetMinutes);
+        var newOffset = TimeSpan.FromMinutes(newOffsetMinutes);
+        if (_dtZoneMode == DtZoneMode.Custom && TryParseDateTimeInput(_dtInput, DtZoneMode.Custom, oldOffset, out var parsed))
+        {
+            _dtInput = FormatDtoForZone(parsed, DtZoneMode.Custom, newOffset);
+        }
+
+        _customTzOffsetMinutes = newOffsetMinutes;
+    }
+
+    private IReadOnlyList<LinkSelect<int>.SelectOption> GetCurrentTimezoneOptions() =>
+        _tzStepIs15Min ? _tz15MinOptions : _tz60MinOptions;
+
+    private static List<LinkSelect<int>.SelectOption> BuildTimezoneOptions(int stepMinutes)
+    {
+        var list = new List<LinkSelect<int>.SelectOption>();
+        for (var min = -12 * 60; min <= 14 * 60; min += stepMinutes)
+        {
+            var sign = min < 0 ? "-" : "+";
+            var abs = Math.Abs(min);
+            var hh = abs / 60;
+            var mm = abs % 60;
+            var utcTag = $"UTC{sign}{hh:D2}:{mm:D2}";
+            var label = stepMinutes == 15
+                ? $"{utcTag}（值 {min / 15}）"
+                : $"{utcTag}（{(min >= 0 ? "+" : string.Empty)}{min / 60}h）";
+            list.Add(new LinkSelect<int>.SelectOption(min, label));
+        }
+
+        return list;
+    }
+
+    private static string FormatCustomTzLabel(int offsetMinutes, bool is15Min)
+    {
+        var sign = offsetMinutes < 0 ? "-" : "+";
+        var abs = Math.Abs(offsetMinutes);
+        var utcTag = $"UTC{sign}{abs / 60:D2}:{abs % 60:D2}";
+        return is15Min ? $"{utcTag} · 值 {offsetMinutes / 15}" : utcTag;
+    }
+
+    private static string FormatDtoForZone(DateTimeOffset dto, DtZoneMode mode, TimeSpan customOffset) => mode switch
+    {
+        DtZoneMode.Utc => dto.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss"),
+        DtZoneMode.Custom => dto.ToOffset(customOffset).ToString("yyyy-MM-dd HH:mm:ss"),
+        _ => dto.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")
+    };
+
+    private static bool TryParseDateTimeInput(string? input, DtZoneMode mode, TimeSpan customOffset, out DateTimeOffset result)
+    {
+        result = default;
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            return false;
+        }
+
+        if (!DateTime.TryParse(input.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt))
+        {
+            return false;
+        }
+
+        result = mode switch
+        {
+            DtZoneMode.Utc => new DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Utc)),
+            DtZoneMode.Custom => new DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Unspecified), customOffset),
+            _ => new DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Local))
+        };
+        return true;
+    }
+
+    private void OnDurationSecondsInput(ChangeEventArgs e)
+    {
+        _durSecondsInput = e.Value?.ToString() ?? string.Empty;
+        if (long.TryParse(_durSecondsInput.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var sec) && sec >= 0)
+        {
+            var ts = TimeSpan.FromSeconds(Math.Min(sec, 999_999_999L));
+            _durDays = ts.Days;
+            _durHours = ts.Hours;
+            _durMinutes = ts.Minutes;
+            _durSecs = ts.Seconds;
+        }
+    }
+
+    private void OnDhmsChanged(ChangeEventArgs e, int slot)
+    {
+        var val = int.TryParse(e.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+            ? Math.Max(0, parsed)
+            : 0;
+        switch (slot)
+        {
+            case 0: _durDays = val; break;
+            case 1: _durHours = val; break;
+            case 2: _durMinutes = val; break;
+            case 3: _durSecs = val; break;
+        }
+
+        var total = (long)_durDays * 86400 + (long)_durHours * 3600 + (long)_durMinutes * 60 + _durSecs;
+        _durSecondsInput = total.ToString(CultureInfo.InvariantCulture);
+    }
+
+    // ---- JSON ----
+    private void OnJsonTextInput(ChangeEventArgs e)
+    {
+        _jsonInput = e.Value?.ToString() ?? string.Empty;
+        _jsonNotice = null;
+        _jsonRawErrorDetail = null;
+        _jsonErrorLine = null;
+        _jsonErrorColumn = null;
+        _jsonNoticeIsError = false;
+    }
+
+    private static int CountLines(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return 1;
+        }
+
+        var count = 1;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\n')
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    private void RunJsonFormat(bool indented)
+    {
+        var res = ToolboxHelper.FormatJson(_jsonInput, indented);
+        if (res.Success)
+        {
+            _jsonInput = res.Output;
+            _jsonNoticeIsError = false;
+            _jsonErrorLine = null;
+            _jsonErrorColumn = null;
+            _jsonRawErrorDetail = null;
+            _jsonNotice = $"{(indented ? "已美化" : "已压缩")} · 有效 JSON（{CountLines(_jsonInput)} 行 / {_jsonInput.Length} 字符 / {Encoding.UTF8.GetByteCount(_jsonInput)} 字节）";
+        }
+        else
+        {
+            _jsonNoticeIsError = true;
+            _jsonErrorLine = res.ErrorLine;
+            _jsonErrorColumn = res.ErrorColumn;
+            _jsonRawErrorDetail = res.RawErrorDetail;
+            _jsonNotice = res.ErrorMessage;
+        }
+    }
+
+    private void RunJsonEscape()
+    {
+        if (string.IsNullOrEmpty(_jsonInput))
+        {
+            return;
+        }
+
+        _jsonInput = ToolboxHelper.EscapeJsonString(_jsonInput);
+        _jsonNoticeIsError = false;
+        _jsonErrorLine = null;
+        _jsonErrorColumn = null;
+        _jsonRawErrorDetail = null;
+        _jsonNotice = "已转义为 JSON 字符串字面量。";
+    }
+
+    private void RunJsonUnescape()
+    {
+        var res = ToolboxHelper.UnescapeJsonString(_jsonInput);
+        if (res.Success)
+        {
+            _jsonInput = res.Output;
+            _jsonNoticeIsError = false;
+            _jsonErrorLine = null;
+            _jsonErrorColumn = null;
+            _jsonRawErrorDetail = null;
+            _jsonNotice = "已完成去转义。";
+        }
+        else
+        {
+            _jsonNoticeIsError = true;
+            _jsonErrorLine = null;
+            _jsonErrorColumn = null;
+            _jsonRawErrorDetail = null;
+            _jsonNotice = res.ErrorMessage;
+        }
+    }
+
+    private void ClearJson()
+    {
+        _jsonInput = string.Empty;
+        _jsonNotice = null;
+        _jsonRawErrorDetail = null;
+        _jsonErrorLine = null;
+        _jsonErrorColumn = null;
+        _jsonNoticeIsError = false;
+    }
+
+    // ---- 进制 & 32 位 Bit ----
+    private void SetBitValue(uint value)
+    {
+        _bitValue = value;
+        _bitError = null;
+        SyncBitTextsFromValue();
+    }
+
+    private void ToggleBit(int bitIndex)
+    {
+        _bitValue ^= 1u << Math.Clamp(bitIndex, 0, 31);
+        _bitError = null;
+        SyncBitTextsFromValue();
+    }
+
+    private void SyncBitTextsFromValue(string? skipField = null)
+    {
+        if (skipField != "hex") _bitHexText = $"0x{_bitValue:X8}";
+        if (skipField != "uint") _bitUIntText = _bitValue.ToString(CultureInfo.InvariantCulture);
+        if (skipField != "int") _bitIntText = unchecked((int)_bitValue).ToString(CultureInfo.InvariantCulture);
+        if (skipField != "oct") _bitOctText = Convert.ToString(_bitValue, 8);
+        if (skipField != "bin") _bitBinText = FormatGroupedBinary(_bitValue);
+    }
+
+    private static string FormatGroupedBinary(uint val)
+    {
+        var raw = Convert.ToString(val, 2).PadLeft(32, '0');
+        return $"{raw[..8]} {raw[8..16]} {raw[16..24]} {raw[24..]}";
+    }
+
+    private void OnBitHexInput(ChangeEventArgs e)
+    {
+        _bitHexText = e.Value?.ToString() ?? string.Empty;
+        var cleaned = _bitHexText.Trim().Replace("0x", string.Empty, StringComparison.OrdinalIgnoreCase).Replace(" ", string.Empty, StringComparison.Ordinal).Replace("_", string.Empty, StringComparison.Ordinal);
+        if (cleaned.Length == 0)
+        {
+            _bitValue = 0;
+            _bitError = null;
+            SyncBitTextsFromValue("hex");
+            return;
+        }
+
+        if (uint.TryParse(cleaned, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var v))
+        {
+            _bitValue = v;
+            _bitError = null;
+            SyncBitTextsFromValue("hex");
+        }
+        else
+        {
+            _bitError = "十六进制超出 32 位范围或含非法字符。";
+        }
+    }
+
+    private void OnBitUIntInput(ChangeEventArgs e)
+    {
+        _bitUIntText = e.Value?.ToString() ?? string.Empty;
+        var cleaned = _bitUIntText.Trim().Replace(",", string.Empty, StringComparison.Ordinal).Replace("_", string.Empty, StringComparison.Ordinal);
+        if (cleaned.Length == 0)
+        {
+            _bitValue = 0;
+            _bitError = null;
+            SyncBitTextsFromValue("uint");
+            return;
+        }
+
+        if (uint.TryParse(cleaned, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v))
+        {
+            _bitValue = v;
+            _bitError = null;
+            SyncBitTextsFromValue("uint");
+        }
+        else
+        {
+            _bitError = "无符号十进制范围应为 0 ~ 4294967295。";
+        }
+    }
+
+    private void OnBitIntInput(ChangeEventArgs e)
+    {
+        _bitIntText = e.Value?.ToString() ?? string.Empty;
+        var cleaned = _bitIntText.Trim().Replace(",", string.Empty, StringComparison.Ordinal).Replace("_", string.Empty, StringComparison.Ordinal);
+        if (cleaned.Length == 0 || cleaned == "-")
+        {
+            _bitError = null;
+            return;
+        }
+
+        if (int.TryParse(cleaned, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v))
+        {
+            _bitValue = unchecked((uint)v);
+            _bitError = null;
+            SyncBitTextsFromValue("int");
+        }
+        else
+        {
+            _bitError = "有符号十进制范围应为 -2147483648 ~ 2147483647。";
+        }
+    }
+
+    private void OnBitOctInput(ChangeEventArgs e)
+    {
+        _bitOctText = e.Value?.ToString() ?? string.Empty;
+        var cleaned = _bitOctText.Trim().Replace(" ", string.Empty, StringComparison.Ordinal);
+        if (cleaned.Length == 0)
+        {
+            _bitValue = 0;
+            _bitError = null;
+            SyncBitTextsFromValue("oct");
+            return;
+        }
+
+        try
+        {
+            _bitValue = Convert.ToUInt32(cleaned, 8);
+            _bitError = null;
+            SyncBitTextsFromValue("oct");
+        }
+        catch
+        {
+            _bitError = "八进制格式无效或超出 32 位范围。";
+        }
+    }
+
+    private void OnBitBinInput(ChangeEventArgs e)
+    {
+        _bitBinText = e.Value?.ToString() ?? string.Empty;
+        var cleaned = _bitBinText.Trim().Replace("0b", string.Empty, StringComparison.OrdinalIgnoreCase).Replace(" ", string.Empty, StringComparison.Ordinal).Replace("_", string.Empty, StringComparison.Ordinal);
+        if (cleaned.Length == 0)
+        {
+            _bitValue = 0;
+            _bitError = null;
+            SyncBitTextsFromValue("bin");
+            return;
+        }
+
+        try
+        {
+            _bitValue = Convert.ToUInt32(cleaned, 2);
+            _bitError = null;
+            SyncBitTextsFromValue("bin");
+        }
+        catch
+        {
+            _bitError = "二进制仅允许 0/1 且不超过 32 位。";
+        }
+    }
+
+    private static List<int> GetSetBitIndices(uint value)
+    {
+        var list = new List<int>();
+        for (var i = 0; i < 32; i++)
+        {
+            if (((value >> i) & 1u) != 0)
+            {
+                list.Add(i);
+            }
+        }
+
+        return list;
+    }
+
+    private async Task CopyTextAsync(string text, string label)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        try
+        {
+            _jsModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/LinkStudio.UI/js/workbench.js");
+            await _jsModule.InvokeVoidAsync("copyTextToClipboard", text, false);
+
+            _toastCts?.Cancel();
+            _toastCts?.Dispose();
+            _toastCts = new CancellationTokenSource();
+            var ct = _toastCts.Token;
+
+            _copyToast = $"已复制 {label} ✓";
+            StateHasChanged();
+
+            await Task.Delay(1400, ct);
+            if (!_disposed)
+            {
+                _copyToast = null;
+                StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 被新的复制提示取代。
+        }
+        catch
+        {
+            // 忽略剪贴板异常。
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        _clockCts?.Cancel();
+        _clockCts?.Dispose();
+        _clockTimer?.Dispose();
+        _toastCts?.Cancel();
+        _toastCts?.Dispose();
+
+        if (_jsModule is not null)
+        {
+            try
+            {
+                await _jsModule.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+                // 忽略断开异常。
+            }
+        }
+    }
+}
