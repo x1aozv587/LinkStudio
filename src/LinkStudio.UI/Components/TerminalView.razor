@@ -1619,6 +1619,11 @@
                 await RefreshHidDevicesAsync();
             }
 
+            Serilog.Log.Information(
+                "收到系统硬件变更通知 | 当前串口=[{Ports}] | 活动设备={ActiveDevice}",
+                string.Join(", ", _availablePorts),
+                _device is null ? "无" : $"{_device.Name}({_device.Kind})");
+
             // 如果当前正打开的真实串口已从系统端口列表消失，或底层 USB-CDC 句柄已失效（Windows 在句柄未关时会残留同名 COM），
             // 立即探测并在拔线时自动关闭释放句柄，避免僵尸端口留在注册表导致再次插入出现重复 COM 项。
             if (_device is SerialPortDevice activeSerial && !_isChanging)
@@ -1628,7 +1633,7 @@
                 if (!stillAlive)
                 {
                     var removedPort = activeSerial.Name;
-                    Serilog.Log.Warning("检测到当前串口 {PortName} 已被拔出，自动关闭连接", removedPort);
+                    Serilog.Log.Warning("检测到当前串口 {PortName} 已被拔出（列表存在={StillListed}），自动关闭连接", removedPort, stillListed);
                     AppendSystemEntry($"检测到串口 {removedPort} 已被拔出，已自动关闭连接。");
                     _connectionError = $"串口 {removedPort} 已被拔出，已自动关闭。";
 
@@ -2370,7 +2375,11 @@
         {
             if (device is not null)
             {
+                var stopStart = System.Diagnostics.Stopwatch.GetTimestamp();
+                Serilog.Log.Information("开始关闭会话设备 {DeviceName} ({Kind})", device.Name, device.Kind);
                 await device.DisposeAsync();
+                var stopElapsedMs = (long)System.Diagnostics.Stopwatch.GetElapsedTime(stopStart).TotalMilliseconds;
+                Serilog.Log.Information("会话设备 {DeviceName} 释放完成 (耗时 {ElapsedMs} ms)", device.Name, stopElapsedMs);
             }
         }
         finally

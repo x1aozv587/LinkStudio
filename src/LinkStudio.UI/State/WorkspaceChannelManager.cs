@@ -160,6 +160,7 @@ namespace LinkStudio.UI.State
                 _textPipeline = textPipeline;
                 _binaryPipeline = binaryPipeline;
                 Hub.SetActiveDevice(device);
+                Log.Information("画板 {WorkspaceId} 独立数据源 {DeviceName} ({Kind}) 连接成功", WorkspaceId, device.Name, device.Kind);
             }
             catch (Exception error)
             {
@@ -292,8 +293,11 @@ namespace LinkStudio.UI.State
                     Log.Warning(error, "关闭画板 {WorkspaceId} 独立设备时发生异常", WorkspaceId);
                 }
 
+                var closingName = _device.Name;
+                var closingKind = _device.Kind;
                 await _device.DisposeAsync();
                 _device = null;
+                Log.Information("画板 {WorkspaceId} 独立数据源 {DeviceName} ({Kind}) 已断开", WorkspaceId, closingName, closingKind);
             }
 
             if (_bus is not null)
