@@ -1,5 +1,6 @@
 ﻿using LinkStudio.Core.Bus;
 using Serilog;
+using System.Diagnostics;
 using System.IO.Ports;
 using System.Text;
 
@@ -102,16 +103,28 @@ namespace LinkStudio.Core.Devices.Serial
 
             // 提前订阅，端口刚打开时发生的可读事件也能投递到命令队列。
             port.DataReceived += HandleDataReceived;
+            var openStart = Stopwatch.GetTimestamp();
+            Log.Information(
+                "开始打开串口 {PortName} | 波特率={BaudRate} | 数据位={DataBits} | 校验={Parity} | 停止位={StopBits} | 流控={FlowControl} | DTR={Dtr} | RTS={Rts}",
+                _config.PortName,
+                _config.BaudRate,
+                _config.DataBits,
+                _config.Parity,
+                _config.StopBits,
+                _config.FlowControl,
+                _config.DtrEnable,
+                _config.RtsEnable);
             try
             {
                 command.CancellationToken.ThrowIfCancellationRequested();
                 port.Open();
+                var openElapsedMs = (long)Stopwatch.GetElapsedTime(openStart).TotalMilliseconds;
 
                 // 若同步 Open() 在 Windows 驱动层阻塞过久，调用方已因超时取消或开始释放，
                 // 必须立刻关闭刚打开的句柄，防止残留僵尸占用导致后续打开报 Access denied。
                 if (command.CancellationToken.IsCancellationRequested || Volatile.Read(ref _disposeStarted) == 1)
                 {
-                    Log.Warning("串口 {PortName} 打开完成但调用方已取消/超时，立即关闭释放句柄", _config.PortName);
+                    Log.Warning("串口 {PortName} 打开完成(耗时 {ElapsedMs} ms)但调用方已取消/超时，立即关闭释放句柄", _config.PortName, openElapsedMs);
                     port.DataReceived -= HandleDataReceived;
                     try
                     {
@@ -141,7 +154,7 @@ namespace LinkStudio.Core.Devices.Serial
                 Volatile.Write(ref _port, port);
                 Volatile.Write(ref _isOpen, 1);
                 command.Completion.TrySetResult();
-                Log.Information("串口 {PortName} 打开成功", _config.PortName);
+                Log.Information("串口 {PortName} 打开成功 (耗时 {ElapsedMs} ms)", _config.PortName, openElapsedMs);
             }
             catch
             {
@@ -154,13 +167,15 @@ namespace LinkStudio.Core.Devices.Serial
 
         private async Task HandleCloseAsync(CloseSerialCommand command)
         {
+            var closeStart = Stopwatch.GetTimestamp();
             CloseInternal();
             Volatile.Write(ref _isOpen, 0);
 
             // 用空包作为冲刷标记，发布 Worker 处理到这里时，前面的包已进入总线。
             await _publishBuffer.Writer.WriteAsync(
                 new PublishItem(null, command.Completion, CancellationToken.None));
-            Log.Information("串口 {PortName} 已关闭", _config.PortName);
+            var closeElapsedMs = (long)Stopwatch.GetElapsedTime(closeStart).TotalMilliseconds;
+            Log.Information("串口 {PortName} 已关闭 (耗时 {ElapsedMs} ms)", _config.PortName, closeElapsedMs);
         }
 
         private async Task HandleSendAsync(SendSerialCommand command)

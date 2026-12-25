@@ -332,6 +332,14 @@
 
         _settingsLoaded = true;
         ApplyAppLoggingIfChanged(force: true);
+        Serilog.Log.Information(
+            "LinkStudio 启动完成 | 版本={Version} | OS={Os} | 目录={BaseDir} | 主题={Theme} | 更新策略={UpdateMode}(Pre={IncludePre})",
+            LinkStudioMetadata.DisplayVersion,
+            Environment.OSVersion,
+            AppContext.BaseDirectory,
+            _settings.Studio.Theme,
+            _settings.Studio.UpdateMode,
+            _settings.Studio.IncludePrereleaseUpdates);
         RunStartupLogRetentionCleanup();
         UpdateService.TriggerStartupCheck(
             _settings.Studio.UpdateMode,
@@ -756,6 +764,7 @@
 
         if (_settingsLoaded)
         {
+            Serilog.Log.Information("LinkStudio 正在退出并保存配置");
             try
             {
                 await SettingsService.SaveSettingsAsync(_settings.ToAppsSettings());

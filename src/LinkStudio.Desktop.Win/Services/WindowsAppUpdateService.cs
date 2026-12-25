@@ -125,11 +125,13 @@ public sealed class WindowsAppUpdateService : IAppUpdateService, IDisposable
                 LatestRelease = null;
                 Status = AppUpdateStatus.UpToDate;
                 StatusMessage = $"当前已是最新版本（{LinkStudioMetadata.DisplayVersion}）。";
+                Serilog.Log.Information("检查更新完成：当前已是最新 ({Current}, Pre={IncludePre})", LinkStudioMetadata.DisplayVersion, includePrerelease);
                 NotifyStateChanged();
                 return;
             }
 
             LatestRelease = result.LatestRelease;
+            Serilog.Log.Information("检查更新发现新版本：{Tag} (Pre={IsPre}, Asset={Asset})", LatestRelease.TagName, LatestRelease.IsPrerelease, LatestRelease.AssetName ?? "无");
 
             // 若之前已下载过同一版本且本地 zip 仍完整，直接进入就绪状态。
             if (string.Equals(_downloadedTag, LatestRelease.TagName, StringComparison.OrdinalIgnoreCase) &&
@@ -206,6 +208,7 @@ public sealed class WindowsAppUpdateService : IAppUpdateService, IDisposable
             var fileName = string.IsNullOrWhiteSpace(release.AssetName) ? $"LinkStudio-{release.TagName}.zip" : release.AssetName;
             var finalZipPath = Path.Combine(updateDir, fileName);
             tempFilePath = finalZipPath + ".part";
+            Serilog.Log.Information("开始下载更新包 {Tag} -> {Path}", release.TagName, finalZipPath);
 
             using var req = new HttpRequestMessage(HttpMethod.Get, release.AssetDownloadUrl);
             req.Headers.UserAgent.Add(new ProductInfoHeaderValue(LinkStudioMetadata.AppName, LinkStudioMetadata.Version));
@@ -262,6 +265,7 @@ public sealed class WindowsAppUpdateService : IAppUpdateService, IDisposable
             DownloadProgress = 100;
             Status = AppUpdateStatus.ReadyToInstall;
             StatusMessage = $"新版本 {release.TagName} 已下载完成，点击「重启并更新」将自动覆盖并保留 config 与 logs。";
+            Serilog.Log.Information("更新包 {Tag} 下载并校验完成 ({Bytes} bytes)", release.TagName, DownloadedBytes);
             NotifyStateChanged();
         }
         catch (OperationCanceledException)
@@ -347,6 +351,7 @@ public sealed class WindowsAppUpdateService : IAppUpdateService, IDisposable
                 CreateNoWindow = true
             };
 
+            Serilog.Log.Information("已启动外部更新脚本准备覆盖升级 | PID={Pid} | 目录={InstallDir} | 更新包={ZipPath}", pid, installDir, _downloadedZipPath);
             Process.Start(psi);
 
             Application.Current?.Dispatcher.BeginInvoke(() => Application.Current.Shutdown());
