@@ -44,6 +44,14 @@ namespace LinkStudio.UI.State
         public bool AutoCleanupAppLogs { get; set; }
         public int AppLogRetentionDays { get; set; } = LogRetentionCleaner.DefaultRetentionDays;
 
+        // 应用更新策略（关闭自动检查 / 仅提示新版本 / 自动下载更新）、尝鲜版通道与更新包下载目录
+        public AppUpdateMode UpdateMode { get; set; } = AppUpdateMode.NotifyOnly;
+        public bool IncludePrereleaseUpdates { get; set; }
+        public string UpdateDownloadDirectory { get; set; } = AppsSettings.DefaultUpdateDownloadRelativePath;
+
+        public string GetResolvedUpdateDownloadDirectory() =>
+            AppsSettings.ResolvePortablePath(UpdateDownloadDirectory, AppsSettings.DefaultUpdateDownloadRelativePath);
+
         public string GetResolvedAppLogDirectory() =>
             AppsSettings.ResolvePortablePath(AppLogDirectory, AppsSettings.DefaultAppLogRelativePath);
 
@@ -202,6 +210,15 @@ namespace LinkStudio.UI.State
                 ? source.Studio.AppLogRetentionDays
                 : LogRetentionCleaner.DefaultRetentionDays;
 
+            Studio.UpdateMode = Enum.TryParse<AppUpdateMode>(source.Studio.UpdateMode, ignoreCase: true, out var parsedUpdateMode)
+                ? parsedUpdateMode
+                : AppUpdateMode.NotifyOnly;
+            Studio.IncludePrereleaseUpdates = source.Studio.IncludePrereleaseUpdates;
+            if (!string.IsNullOrWhiteSpace(source.Studio.UpdateDownloadDirectory))
+            {
+                Studio.UpdateDownloadDirectory = source.Studio.UpdateDownloadDirectory;
+            }
+
             Studio.WindowWidth = source.Studio.WindowWidth;
             Studio.WindowHeight = source.Studio.WindowHeight;
             Studio.WindowLeft = source.Studio.WindowLeft;
@@ -280,6 +297,9 @@ namespace LinkStudio.UI.State
                     AppLogDirectory = Studio.AppLogDirectory,
                     AutoCleanupAppLogs = Studio.AutoCleanupAppLogs,
                     AppLogRetentionDays = Studio.AppLogRetentionDays,
+                    UpdateMode = Studio.UpdateMode.ToString(),
+                    IncludePrereleaseUpdates = Studio.IncludePrereleaseUpdates,
+                    UpdateDownloadDirectory = Studio.UpdateDownloadDirectory,
                     WindowWidth = Studio.WindowWidth,
                     WindowHeight = Studio.WindowHeight,
                     WindowLeft = Studio.WindowLeft,

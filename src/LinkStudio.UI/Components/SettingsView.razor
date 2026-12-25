@@ -1,10 +1,14 @@
+@using System.Net
+@using System.Text.RegularExpressions
+@using LinkStudio.Core.Models
+@using LinkStudio.Core.Services
 @implements IAsyncDisposable
 
 <div class="ls-settings-layout">
     <!-- 左侧分类目录：纯粹的 LinkStudio 全局设置 -->
     <aside class="ls-settings-nav" aria-label="全局设置分类">
         <h2 class="ls-settings-nav-title">全局设置</h2>
-        <p class="ls-scope-caption">管理 LinkStudio 全局外观与应用运行日志</p>
+        <p class="ls-scope-caption">管理 LinkStudio 全局外观、应用日志与软件更新</p>
 
         <nav class="ls-settings-nav-list">
             @foreach (var item in _sections)
@@ -14,6 +18,10 @@
                         @onclick="() => ScrollToSectionAsync(item.Id)">
                     <span class="ls-settings-nav-dot"></span>
                     <span>@item.Title</span>
+                    @if (item.Id == "update" && Settings.Studio.UpdateMode != AppUpdateMode.Disabled && UpdateService.HasUpdateNotification)
+                    {
+                        <span class="ls-settings-nav-badge" aria-hidden="true"></span>
+                    }
                 </button>
             }
         </nav>
@@ -128,6 +136,204 @@
                     }
                 </div>
             </section>
+
+            <!-- 3. 软件更新 -->
+            <section class="ls-settings-section" data-settings-section="update">
+                <div class="ls-section-head">
+                    <h3>软件更新</h3>
+                    <p>通过 GitHub Releases 检测新版本，支持一键覆盖升级并原样保留 <code>config</code> 配置、自定义画板与 <code>logs</code> 日志。</p>
+                </div>
+
+                <div class="ls-settings-card">
+                    <div class="ls-setting-row">
+                        <div class="ls-setting-info">
+                            <span class="ls-setting-title">更新策略</span>
+                            <span class="ls-setting-desc">可按网络情况选择自动后台下载、仅提示新版本，或关闭启动自动检查。</span>
+                        </div>
+                        <LinkSelect TValue="AppUpdateMode"
+                                    Options="_updateModeOptions"
+                                    Value="Settings.Studio.UpdateMode"
+                                    ValueChanged="OnUpdateModeChanged"
+                                    CssClass="ls-update-mode-select"
+                                    AriaLabel="更新策略" />
+                    </div>
+
+                    <div class="ls-setting-row">
+                        <div class="ls-setting-info">
+                            <span class="ls-setting-title">包含尝鲜版（Pre-release）</span>
+                            <span class="ls-setting-desc">关闭时仅检测正式版（Latest）；开启后同时检测正式版与 UAT 尝鲜版。</span>
+                        </div>
+                        <label class="ls-switch">
+                            <input type="checkbox"
+                                   checked="@Settings.Studio.IncludePrereleaseUpdates"
+                                   @onchange="OnIncludePrereleaseChanged" />
+                            <span class="ls-switch-track"></span>
+                        </label>
+                    </div>
+
+                    <div class="ls-setting-row ls-setting-row-stack">
+                        <div class="ls-setting-info">
+                            <span class="ls-setting-title">更新包下载与解压目录</span>
+                            <span class="ls-setting-desc">默认位于应用目录下的 updates（不占 C 盘系统临时目录），升级完成后会自动清理压缩包。</span>
+                        </div>
+                        <div class="ls-path-picker">
+                            <span class="ls-path-display ls-mono" title="@Settings.Studio.GetResolvedUpdateDownloadDirectory()">
+                                @Settings.Studio.GetResolvedUpdateDownloadDirectory()
+                            </span>
+                            <button type="button"
+                                    class="ls-btn-subtle"
+                                    disabled="@(!FolderPicker.IsSupported || _isPickingFolder || IsUpdateBusy)"
+                                    title="@(FolderPicker.IsSupported ? "选择更新包下载目录" : "仅桌面端支持本地文件夹弹窗")"
+                                    @onclick="PickUpdateDownloadFolderAsync">
+                                选择文件夹…
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="ls-setting-row">
+                        <div class="ls-setting-info">
+                            <span class="ls-setting-title">
+                                当前版本：<span class="ls-mono">@LinkStudioMetadata.DisplayVersion</span>
+                            </span>
+                            <span class="ls-setting-desc">
+                                @if (UpdateService.LastCheckedAt is { } checkedAt)
+                                {
+                                    <span>上次检查：@checkedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</span>
+                                }
+                                else
+                                {
+                                    <span>尚未检查更新，可随时点击右侧按钮手动检测。</span>
+                                }
+                            </span>
+                        </div>
+                        <div class="ls-update-actions">
+                            <button type="button"
+                                    class="ls-btn-subtle is-accent"
+                                    disabled="@IsUpdateBusy"
+                                    @onclick="CheckUpdatesNowAsync">
+                                @(UpdateService.Status == AppUpdateStatus.Checking ? "检查中…" : "立即检查更新")
+                            </button>
+                            @if (UpdateService.CanSelfUpdate)
+                            {
+                                <button type="button"
+                                        class="ls-btn-subtle"
+                                        title="在默认浏览器中打开 GitHub 历史发行页"
+                                        @onclick="() => UpdateService.OpenReleasePage(openListPage: true)">
+                                    发行页
+                                </button>
+                            }
+                            else
+                            {
+                                <a class="ls-btn-subtle"
+                                   href="@AppUpdateChecker.ReleasesPageUrl"
+                                   target="_blank"
+                                   rel="noopener noreferrer">
+                                    发行页
+                                </a>
+                            }
+                        </div>
+                    </div>
+
+                    @if (!string.IsNullOrWhiteSpace(UpdateService.StatusMessage))
+                    {
+                        <div class="ls-update-status-banner @GetUpdateStatusClass()">
+                            @UpdateService.StatusMessage
+                        </div>
+                    }
+
+                    @if (UpdateService.LatestRelease is { } release)
+                    {
+                        var showManualBrowserFallback = !UpdateService.CanSelfUpdate
+                            || string.IsNullOrWhiteSpace(release.AssetDownloadUrl)
+                            || UpdateService.Status == AppUpdateStatus.Error;
+                        <div class="ls-update-release-card">
+                            <div class="ls-update-release-head">
+                                <div class="ls-update-release-title-wrap">
+                                    <strong class="ls-mono">@release.TagName</strong>
+                                    <span class="ls-update-pill @(release.IsPrerelease ? "is-pre" : "is-stable")">
+                                        @(release.IsPrerelease ? "尝鲜版 Pre-release" : "正式版 Latest")
+                                    </span>
+                                    @if (release.PublishedAt is { } pubAt)
+                                    {
+                                        <span class="ls-update-release-meta">@pubAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</span>
+                                    }
+                                    @if (release.AssetSizeBytes > 0)
+                                    {
+                                        <span class="ls-update-release-meta ls-mono">@FormatBytes(release.AssetSizeBytes)</span>
+                                    }
+                                </div>
+                            </div>
+
+                            @if (!string.IsNullOrWhiteSpace(release.ReleaseNotes))
+                            {
+                                <div class="ls-update-notes">@FormatReleaseNotesMarkup(release.ReleaseNotes)</div>
+                            }
+
+                            @if (UpdateService.Status == AppUpdateStatus.Downloading)
+                            {
+                                <div class="ls-update-progress-wrap">
+                                    <div class="ls-update-progress-track">
+                                        <div class="ls-update-progress-bar" style="width: @($"{UpdateService.DownloadProgress:0.0}%")"></div>
+                                    </div>
+                                    <div class="ls-update-progress-meta ls-mono">
+                                        <span>@($"{UpdateService.DownloadProgress:0.0}%")</span>
+                                        <span>@FormatBytes(UpdateService.DownloadedBytes)@(UpdateService.TotalBytes > 0 ? $" / {FormatBytes(UpdateService.TotalBytes)}" : string.Empty)</span>
+                                    </div>
+                                </div>
+                            }
+
+                            <div class="ls-update-release-footer">
+                                @if (UpdateService.Status == AppUpdateStatus.Downloading)
+                                {
+                                    <button type="button" class="ls-btn-subtle" @onclick="() => UpdateService.CancelDownload()">
+                                        取消下载
+                                    </button>
+                                }
+                                else if (UpdateService.Status == AppUpdateStatus.ReadyToInstall)
+                                {
+                                    <button type="button"
+                                            class="ls-btn-subtle is-accent"
+                                            @onclick="() => UpdateService.ApplyUpdateAndRestartAsync()">
+                                        立即重启并更新
+                                    </button>
+                                    <span class="ls-update-preserve-hint">升级过程自动保留 config 与 logs 目录</span>
+                                }
+                                else if (UpdateService.CanSelfUpdate && !string.IsNullOrWhiteSpace(release.AssetDownloadUrl))
+                                {
+                                    <button type="button"
+                                            class="ls-btn-subtle is-accent"
+                                            disabled="@(UpdateService.Status == AppUpdateStatus.Applying)"
+                                            @onclick="() => UpdateService.DownloadUpdateAsync(silentOnError: false, downloadDirectory: Settings.Studio.GetResolvedUpdateDownloadDirectory())">
+                                        下载并更新
+                                    </button>
+                                    <span class="ls-update-preserve-hint">自动覆盖程序文件并保留 config / logs</span>
+                                }
+
+                                @if (showManualBrowserFallback)
+                                {
+                                    @if (UpdateService.CanSelfUpdate)
+                                    {
+                                        <button type="button"
+                                                class="ls-link-btn"
+                                                @onclick="() => UpdateService.OpenReleasePage(openListPage: false)">
+                                            手动去浏览器下载 ↗
+                                        </button>
+                                    }
+                                    else
+                                    {
+                                        <a class="ls-link-btn"
+                                           href="@release.HtmlUrl"
+                                           target="_blank"
+                                           rel="noopener noreferrer">
+                                            手动去浏览器下载 ↗
+                                        </a>
+                                    }
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+            </section>
         </div>
     </div>
 </div>
@@ -149,7 +355,8 @@
     private static readonly SettingsSectionInfo[] _sections =
     [
         new("appearance", "外观与主题"),
-        new("app-log", "应用运行日志")
+        new("app-log", "应用运行日志"),
+        new("update", "软件更新")
     ];
 
     private static readonly ThemeCardInfo[] _themes =
@@ -175,6 +382,144 @@
 
     [Inject]
     private IFolderPickerService FolderPicker { get; set; } = default!;
+
+    [Inject]
+    private IAppUpdateService UpdateService { get; set; } = default!;
+
+    private static readonly IReadOnlyList<LinkSelect<AppUpdateMode>.SelectOption> _updateModeOptions =
+    [
+        new(AppUpdateMode.AutoDownload, "自动更新（后台下载后重启）"),
+        new(AppUpdateMode.NotifyOnly, "仅提示新版本（手动下载）"),
+        new(AppUpdateMode.Disabled, "不自动更新（仅手动检查）")
+    ];
+
+    private bool IsUpdateBusy =>
+        UpdateService.Status is AppUpdateStatus.Checking or AppUpdateStatus.Downloading or AppUpdateStatus.Applying;
+
+    protected override void OnInitialized()
+    {
+        UpdateService.StateChanged += HandleUpdateStateChanged;
+    }
+
+    private void HandleUpdateStateChanged()
+    {
+        if (!_disposed)
+        {
+            _ = InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void OnUpdateModeChanged(AppUpdateMode mode)
+    {
+        Settings.Studio.UpdateMode = mode;
+        Settings.NotifyChanged();
+    }
+
+    private void OnIncludePrereleaseChanged(ChangeEventArgs e)
+    {
+        if (e.Value is not bool include)
+        {
+            return;
+        }
+
+        Settings.Studio.IncludePrereleaseUpdates = include;
+        Settings.NotifyChanged();
+    }
+
+    private Task CheckUpdatesNowAsync() =>
+        UpdateService.CheckForUpdatesAsync(
+            includePrerelease: Settings.Studio.IncludePrereleaseUpdates,
+            autoDownloadIfFound: Settings.Studio.UpdateMode == AppUpdateMode.AutoDownload,
+            silentOnError: false,
+            downloadDirectory: Settings.Studio.GetResolvedUpdateDownloadDirectory());
+
+    private async Task PickUpdateDownloadFolderAsync()
+    {
+        if (_isPickingFolder || !FolderPicker.IsSupported)
+        {
+            return;
+        }
+
+        _isPickingFolder = true;
+        try
+        {
+            var selected = await FolderPicker.PickFolderAsync("选择更新包下载目录", Settings.Studio.GetResolvedUpdateDownloadDirectory());
+            if (!string.IsNullOrWhiteSpace(selected))
+            {
+                Settings.Studio.UpdateDownloadDirectory = AppsSettings.NormalizePortableLogPath(selected, AppsSettings.DefaultUpdateDownloadRelativePath);
+                Settings.NotifyChanged();
+            }
+        }
+        finally
+        {
+            _isPickingFolder = false;
+        }
+    }
+
+    private string GetUpdateStatusClass() => UpdateService.Status switch
+    {
+        AppUpdateStatus.Error => "is-error",
+        AppUpdateStatus.ReadyToInstall or AppUpdateStatus.UpToDate => "is-ok",
+        AppUpdateStatus.UpdateAvailable or AppUpdateStatus.Downloading => "is-accent",
+        _ => string.Empty
+    };
+
+    private static string FormatBytes(long bytes)
+    {
+        if (bytes <= 0)
+        {
+            return "0 B";
+        }
+
+        if (bytes < 1024 * 1024)
+        {
+            return $"{bytes / 1024.0:0.0} KB";
+        }
+
+        return $"{bytes / (1024.0 * 1024.0):0.00} MB";
+    }
+
+    private static readonly Regex BoldRegex = new(@"\*\*(.+?)\*\*", RegexOptions.Compiled);
+    private static readonly Regex InlineCodeRegex = new(@"`([^`]+)`", RegexOptions.Compiled);
+
+    private static MarkupString FormatReleaseNotesMarkup(string rawMarkdown)
+    {
+        var sb = new System.Text.StringBuilder();
+        var lines = rawMarkdown.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        foreach (var rawLine in lines)
+        {
+            var trimmed = rawLine.Trim();
+            if (trimmed.Length == 0)
+            {
+                continue;
+            }
+
+            if (trimmed.StartsWith("### ", StringComparison.Ordinal) || trimmed.StartsWith("## ", StringComparison.Ordinal) || trimmed.StartsWith("# ", StringComparison.Ordinal))
+            {
+                var heading = trimmed.TrimStart('#', ' ');
+                sb.Append("<div class=\"ls-update-note-h\">").Append(FormatInlineMarkdown(heading)).Append("</div>");
+            }
+            else if (trimmed.StartsWith("- ", StringComparison.Ordinal) || trimmed.StartsWith("* ", StringComparison.Ordinal))
+            {
+                var itemText = trimmed[2..].TrimStart();
+                sb.Append("<div class=\"ls-update-note-li\">• ").Append(FormatInlineMarkdown(itemText)).Append("</div>");
+            }
+            else
+            {
+                sb.Append("<div class=\"ls-update-note-p\">").Append(FormatInlineMarkdown(trimmed)).Append("</div>");
+            }
+        }
+
+        return new MarkupString(sb.ToString());
+    }
+
+    private static string FormatInlineMarkdown(string text)
+    {
+        var encoded = WebUtility.HtmlEncode(text);
+        encoded = InlineCodeRegex.Replace(encoded, "<code>$1</code>");
+        encoded = BoldRegex.Replace(encoded, "<strong>$1</strong>");
+        return encoded;
+    }
 
     private ElementReference _scrollContainerRef;
     private IJSObjectReference? _jsModule;
@@ -310,6 +655,7 @@
     public async ValueTask DisposeAsync()
     {
         _disposed = true;
+        UpdateService.StateChanged -= HandleUpdateStateChanged;
 
         if (_scrollSpy is not null)
         {

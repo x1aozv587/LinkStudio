@@ -1,3 +1,5 @@
+using LinkStudio.Core;
+using LinkStudio.Core.Models;
 using LinkStudio.Core.Services;
 using LinkStudio.Core.Services.Interfaces;
 using LinkStudio.Core.Workspaces;
@@ -15,6 +17,7 @@ builder.Services.AddSingleton<IFilterWindowService, UnsupportedFilterWindowServi
 builder.Services.AddSingleton<IPresetWindowService, UnsupportedPresetWindowService>();
 builder.Services.AddSingleton<IDetachedWindowService, UnsupportedDetachedWindowService>();
 builder.Services.AddSingleton<IDeviceChangeMonitor, UnsupportedDeviceChangeMonitor>();
+builder.Services.AddSingleton<IAppUpdateService, ServerAppUpdateService>();
 builder.Services.AddSingleton<IAppsSettingsService>(_ => new AppsSettingsService());
 builder.Services.AddSingleton<IWorkspaceStore>(_ => new JsonWorkspaceStore());
 builder.Services.AddSingleton<WorkbenchSettings>();
@@ -134,4 +137,73 @@ internal sealed class UnsupportedDeviceChangeMonitor : IDeviceChangeMonitor
     }
 
     public void Dispose() { }
+}
+
+/// <summary>
+/// 浏览器 / Server 端更新服务：支持检查 GitHub 新版本与查看说明，自覆盖安装仅 Windows 桌面端可用。
+/// </summary>
+internal sealed class ServerAppUpdateService : IAppUpdateService
+{
+    private static readonly HttpClient SharedHttpClient = new() { Timeout = TimeSpan.FromSeconds(10) };
+
+    public bool CanSelfUpdate => false;
+    public bool IsDevelopmentBuild => false;
+    public AppUpdateStatus Status { get; private set; } = AppUpdateStatus.Idle;
+    public AppReleaseInfo? LatestRelease { get; private set; }
+    public string StatusMessage { get; private set; } = string.Empty;
+    public double DownloadProgress => 0;
+    public long DownloadedBytes => 0;
+    public long TotalBytes => 0;
+    public DateTimeOffset? LastCheckedAt { get; private set; }
+    public bool HasUpdateNotification => LatestRelease is not null && Status == AppUpdateStatus.UpdateAvailable;
+
+    public event Action? StateChanged;
+
+    public void TriggerStartupCheck(AppUpdateMode mode, bool includePrerelease, string? downloadDirectory = null)
+    {
+        if (mode == AppUpdateMode.Disabled)
+        {
+            return;
+        }
+
+        _ = Task.Run(() => CheckForUpdatesAsync(includePrerelease, autoDownloadIfFound: false, silentOnError: true, downloadDirectory: downloadDirectory));
+    }
+
+    public async Task CheckForUpdatesAsync(bool includePrerelease, bool autoDownloadIfFound = false, bool silentOnError = false, string? downloadDirectory = null)
+    {
+        Status = AppUpdateStatus.Checking;
+        StatusMessage = "正在连接 GitHub 检查新版本…";
+        StateChanged?.Invoke();
+
+        var result = await AppUpdateChecker.CheckLatestAsync(SharedHttpClient, LinkStudioMetadata.Version, includePrerelease);
+        LastCheckedAt = DateTimeOffset.Now;
+
+        if (!result.Success)
+        {
+            Status = silentOnError ? AppUpdateStatus.Idle : AppUpdateStatus.Error;
+            StatusMessage = silentOnError ? string.Empty : (result.ErrorMessage ?? "检查更新失败。");
+        }
+        else if (result.LatestRelease is null)
+        {
+            LatestRelease = null;
+            Status = AppUpdateStatus.UpToDate;
+            StatusMessage = $"当前已是最新版本（{LinkStudioMetadata.DisplayVersion}）。";
+        }
+        else
+        {
+            LatestRelease = result.LatestRelease;
+            Status = AppUpdateStatus.UpdateAvailable;
+            StatusMessage = $"发现新版本 {LatestRelease.TagName}（浏览器模式请前往 GitHub 下载）。";
+        }
+
+        StateChanged?.Invoke();
+    }
+
+    public Task DownloadUpdateAsync(bool silentOnError = false, string? downloadDirectory = null) => Task.CompletedTask;
+
+    public void CancelDownload() { }
+
+    public Task ApplyUpdateAndRestartAsync() => Task.CompletedTask;
+
+    public void OpenReleasePage(bool openListPage = false) { }
 }

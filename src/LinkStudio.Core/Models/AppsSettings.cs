@@ -47,6 +47,7 @@ namespace LinkStudio.Core.Models
 
         public static readonly string DefaultAppLogRelativePath = Path.Combine("logs", "app");
         public static readonly string DefaultSerialLogRelativePath = Path.Combine("logs", "serial");
+        public static readonly string DefaultUpdateDownloadRelativePath = "updates";
 
         /// <summary>
         /// 将相对路径按当前程序目录解析为绝对路径；若已是自定义绝对路径则原样返回。
@@ -111,7 +112,10 @@ namespace LinkStudio.Core.Models
                     AutoSaveAppLogOnStartup = true,
                     AppLogDirectory = DefaultAppLogRelativePath,
                     AutoCleanupAppLogs = false,
-                    AppLogRetentionDays = 7
+                    AppLogRetentionDays = 7,
+                    UpdateMode = nameof(AppUpdateMode.NotifyOnly),
+                    IncludePrereleaseUpdates = false,
+                    UpdateDownloadDirectory = DefaultUpdateDownloadRelativePath
                 },
                 Connection = new SerialPortConfig
                 {
@@ -177,6 +181,16 @@ namespace LinkStudio.Core.Models
     }
 
     /// <summary>
+    /// 应用更新策略：关闭自动检查、仅提示新版本、或自动后台下载等待一键重启更新。
+    /// </summary>
+    public enum AppUpdateMode
+    {
+        Disabled = 0,
+        NotifyOnly = 1,
+        AutoDownload = 2
+    }
+
+    /// <summary>
     /// LinkStudio 全局配置。
     /// </summary>
     public class StudioConfig
@@ -186,6 +200,9 @@ namespace LinkStudio.Core.Models
         public string AppLogDirectory { get; set; } = AppsSettings.DefaultAppLogRelativePath;
         public bool AutoCleanupAppLogs { get; set; }
         public int AppLogRetentionDays { get; set; } = 7;
+        public string UpdateMode { get; set; } = nameof(AppUpdateMode.NotifyOnly);
+        public bool IncludePrereleaseUpdates { get; set; }
+        public string UpdateDownloadDirectory { get; set; } = AppsSettings.DefaultUpdateDownloadRelativePath;
         public double? WindowWidth { get; set; }
         public double? WindowHeight { get; set; }
         public double? WindowLeft { get; set; }
