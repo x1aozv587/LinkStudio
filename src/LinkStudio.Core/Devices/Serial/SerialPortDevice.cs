@@ -13,6 +13,7 @@ namespace LinkStudio.Core.Devices.Serial
         // 两级队列分别以命令条数和发布项个数计容量。
         private const int CommandCapacity = 64;
         private const int PublishBufferCapacity = 4096;
+        private static readonly TimeSpan DisposeWaitTimeout = TimeSpan.FromSeconds(3);
 
         private readonly IRawDataBus _dataBus;
         private readonly SerialPortConfig _config;
@@ -206,12 +207,26 @@ namespace LinkStudio.Core.Devices.Serial
             // 标记释放开始，再投递关闭命令以关闭端口、冲刷已产生的数据。
             Volatile.Write(ref _disposeStarted, 1);
             Exception? failure = null;
+            var workerTimedOut = false;
 
             try
             {
                 var completion = CreateCompletion();
-                await _commands.Writer.WriteAsync(new CloseSerialCommand(completion));
-                await completion.Task;
+                using var closeCts = new CancellationTokenSource(DisposeWaitTimeout);
+                await _commands.Writer.WriteAsync(new CloseSerialCommand(completion), closeCts.Token);
+                await completion.Task.WaitAsync(DisposeWaitTimeout);
+            }
+            catch (TimeoutException)
+            {
+                workerTimedOut = true;
+                Serilog.Log.Warning("串口 {PortName} 关闭超时（USB 驱动可能阻塞），转为后台兜底释放", _config.PortName);
+                ScheduleForceReleasePort();
+            }
+            catch (OperationCanceledException)
+            {
+                workerTimedOut = true;
+                Serilog.Log.Warning("串口 {PortName} 关闭入队超时，转为后台兜底释放", _config.PortName);
+                ScheduleForceReleasePort();
             }
             catch (Exception error)
             {
@@ -223,20 +238,33 @@ namespace LinkStudio.Core.Devices.Serial
                 _commands.Writer.TryComplete();
             }
 
-            try
+            if (!workerTimedOut)
             {
-                await _commandWorker;
-            }
-            catch (Exception error)
-            {
-                failure ??= error;
+                try
+                {
+                    await _commandWorker.WaitAsync(DisposeWaitTimeout);
+                }
+                catch (TimeoutException)
+                {
+                    workerTimedOut = true;
+                    Serilog.Log.Warning("等待串口 {PortName} 命令线程退出超时，已在后台继续收尾", _config.PortName);
+                    ScheduleForceReleasePort();
+                }
+                catch (Exception error)
+                {
+                    failure ??= error;
+                }
             }
 
-            // 命令 Worker 已退出，不会再产生发布项，通知发布 Worker 排空队列后结束。
+            // 通知发布 Worker 排空队列后结束（若命令线程未卡死则等待其结束，卡死时也带超时防止拖死界面）。
             _publishBuffer.Writer.TryComplete();
             try
             {
-                await _publishWorker;
+                await _publishWorker.WaitAsync(DisposeWaitTimeout);
+            }
+            catch (TimeoutException)
+            {
+                Serilog.Log.Warning("等待串口 {PortName} 发布线程退出超时", _config.PortName);
             }
             catch (Exception error)
             {

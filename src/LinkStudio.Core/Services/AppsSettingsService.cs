@@ -80,10 +80,42 @@ namespace LinkStudio.Core.Services
 
                 var normalized = Normalize(appsSettings);
                 var json = JsonSerializer.Serialize(normalized, SerializerOptions);
-                var tempPath = _filePath + ".tmp";
+                var tempPath = $"{_filePath}.{Guid.NewGuid():N}.tmp";
+                var moved = false;
 
-                await File.WriteAllTextAsync(tempPath, json, Encoding.UTF8, cancellationToken);
-                File.Move(tempPath, _filePath, overwrite: true);
+                try
+                {
+                    await File.WriteAllTextAsync(tempPath, json, Encoding.UTF8, cancellationToken);
+
+                    // 兼容双开同目录或杀毒软件短时扫描锁文件，做轻量重试后原子替换。
+                    for (var attempt = 0; attempt < 5; attempt++)
+                    {
+                        try
+                        {
+                            File.Move(tempPath, _filePath, overwrite: true);
+                            moved = true;
+                            break;
+                        }
+                        catch (Exception ex) when (attempt < 4 && (ex is IOException or UnauthorizedAccessException))
+                        {
+                            await Task.Delay(40 * (attempt + 1), cancellationToken);
+                        }
+                    }
+                }
+                finally
+                {
+                    if (!moved && File.Exists(tempPath))
+                    {
+                        try
+                        {
+                            File.Delete(tempPath);
+                        }
+                        catch
+                        {
+                            // 忽略临时文件清理异常。
+                        }
+                    }
+                }
             }
             finally
             {

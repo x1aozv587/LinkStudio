@@ -125,7 +125,16 @@ namespace LinkStudio.UI.State
 
                 try
                 {
-                    await device.OpenAsync(ct);
+                    using var openCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    openCts.CancelAfter(TimeSpan.FromSeconds(6));
+                    try
+                    {
+                        await device.OpenAsync(openCts.Token);
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        throw new TimeoutException($"打开 {device.Name} 超时（驱动未响应），请重新插拔设备后重试。");
+                    }
                 }
                 catch
                 {

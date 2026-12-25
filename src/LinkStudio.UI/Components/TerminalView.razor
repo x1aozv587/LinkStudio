@@ -1125,6 +1125,7 @@
     }
     private bool _isPickingFolder;
     private bool _isChanging;
+    private bool _isConnecting;
     private bool _isSending;
     private bool _userScrolledUp;
     private bool _secondClearArmed;
@@ -2040,7 +2041,7 @@
     {
         if (_isChanging)
         {
-            return _device is null ? "连接中…" : "关闭中…";
+            return _isConnecting ? "连接中…" : "关闭中…";
         }
 
         if (_mode == DeviceMode.UsbHid)
@@ -2080,6 +2081,7 @@
     private async Task ChangeSessionAsync()
     {
         _isChanging = true;
+        _isConnecting = _device is null;
         _connectionError = null;
 
         try
@@ -2097,6 +2099,19 @@
                 _status = "已断开";
             }
         }
+        catch (TimeoutException error)
+        {
+            Serilog.Log.Warning(error, "打开设备超时");
+            _connectionError = error.Message;
+            _status = "连接超时";
+        }
+        catch (UnauthorizedAccessException error)
+        {
+            Serilog.Log.Error(error, "串口访问被拒绝");
+            var portLabel = string.IsNullOrWhiteSpace(_selectedPort) ? "目标串口" : _selectedPort;
+            _connectionError = $"{portLabel} 被占用或拔线后驱动尚未释放，请稍候或重新插拔设备后再试。";
+            _status = "连接失败";
+        }
         catch (Exception error)
         {
             Serilog.Log.Error(error, "切换设备连接状态失败");
@@ -2106,6 +2121,7 @@
         finally
         {
             _isChanging = false;
+            _isConnecting = false;
         }
     }
 
@@ -2215,18 +2231,6 @@
 
         try
         {
-            if (Settings.Serial.AutoSaveSerialLogOnOpen && device is not LogReplayDevice)
-            {
-                // 作为独立订阅者挂到 RawDataBus 上，按当前列设置异步写盘，不阻塞界面与串口收发。
-                _logRecorder = new SerialLogRecorder(
-                    bus,
-                    device.Id,
-                    Settings.Serial.GetResolvedSerialLogDirectory(),
-                    device.Name,
-                    () => Settings.CreateSerialLogOptions());
-                TriggerSerialLogCleanupIfEnabled();
-            }
-
             // 挂载文本协议管线：完全按当前激活画板所启用的 .lp 规则执行（不再隐式内置 JSON / NMEA）。
             _protocolPipeline = new ProtocolPipeline(
                 bus,
@@ -2255,7 +2259,36 @@
                 new(device.Id, Capacity: Math.Max(Settings.Serial.MaxDisplayLines, 256), OverflowPolicy: RawDataOverflowPolicy.DropOldest),
                 (packet, _) => OnPacketReceivedAsync(bus, packet));
 
-            await device.OpenAsync();
+            // 给物理串口 / HID 打开操作加 6 秒超时保护，防止 USB-CDC 异常拔线后驱动层死等拖死按钮状态。
+            if (device is SerialPortDevice or UsbHidDevice)
+            {
+                using var openCts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                try
+                {
+                    await device.OpenAsync(openCts.Token);
+                }
+                catch (OperationCanceledException) when (openCts.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"打开 {device.Name} 超时（驱动未响应），请重新插拔设备后重试。");
+                }
+            }
+            else
+            {
+                await device.OpenAsync();
+            }
+
+            // 确认设备打开成功后再启动串口日志落盘，避免每次打开失败留下空 .log 文件。
+            if (Settings.Serial.AutoSaveSerialLogOnOpen && device is not LogReplayDevice)
+            {
+                _logRecorder = new SerialLogRecorder(
+                    bus,
+                    device.Id,
+                    Settings.Serial.GetResolvedSerialLogDirectory(),
+                    device.Name,
+                    () => Settings.CreateSerialLogOptions());
+                TriggerSerialLogCleanupIfEnabled();
+            }
+
             SessionHub.SetActiveDevice(device);
 
             if (device is LogReplayDevice startedReplay)

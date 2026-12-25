@@ -106,7 +106,39 @@ namespace LinkStudio.Core.Devices.Serial
             {
                 command.CancellationToken.ThrowIfCancellationRequested();
                 port.Open();
-                _port = port;
+
+                // 若同步 Open() 在 Windows 驱动层阻塞过久，调用方已因超时取消或开始释放，
+                // 必须立刻关闭刚打开的句柄，防止残留僵尸占用导致后续打开报 Access denied。
+                if (command.CancellationToken.IsCancellationRequested || Volatile.Read(ref _disposeStarted) == 1)
+                {
+                    Log.Warning("串口 {PortName} 打开完成但调用方已取消/超时，立即关闭释放句柄", _config.PortName);
+                    port.DataReceived -= HandleDataReceived;
+                    try
+                    {
+                        if (port.IsOpen)
+                        {
+                            port.Close();
+                        }
+                    }
+                    catch
+                    {
+                        // 忽略取消后关闭异常。
+                    }
+
+                    port.Dispose();
+                    if (command.CancellationToken.IsCancellationRequested)
+                    {
+                        command.Completion.TrySetCanceled(command.CancellationToken);
+                    }
+                    else
+                    {
+                        command.Completion.TrySetException(new ObjectDisposedException(nameof(SerialPortDevice)));
+                    }
+
+                    return;
+                }
+
+                Volatile.Write(ref _port, port);
                 Volatile.Write(ref _isOpen, 1);
                 command.Completion.TrySetResult();
                 Log.Information("串口 {PortName} 打开成功", _config.PortName);
@@ -278,14 +310,30 @@ namespace LinkStudio.Core.Devices.Serial
 
         private void CloseInternal()
         {
-            // 先摘除引用，再尝试关闭和释放，避免故障端口继续被后续命令使用。
-            var port = _port;
-            _port = null;
+            // 先原子摘除引用，再尝试关闭和释放，避免故障端口继续被后续命令使用或重复释放。
+            var port = Interlocked.Exchange(ref _port, null);
             if (port is null)
             {
                 return;
             }
 
+            ReleasePortInstance(port);
+        }
+
+        private void ScheduleForceReleasePort()
+        {
+            Volatile.Write(ref _isOpen, 0);
+            var port = Interlocked.Exchange(ref _port, null);
+            if (port is null)
+            {
+                return;
+            }
+
+            _ = Task.Run(() => ReleasePortInstance(port));
+        }
+
+        private void ReleasePortInstance(SerialPort port)
+        {
             port.DataReceived -= HandleDataReceived;
             try
             {
