@@ -19,6 +19,8 @@ namespace LinkStudio.Core.Workspaces
             PropertyNameCaseInsensitive = true
         };
 
+        private const string BitRawStateSuffix = "@raw";
+
         public static string BuildFieldStateKey(ConfigFormSection section, ConfigFormField field, int repeatIndex = -1)
         {
             var baseKey = repeatIndex >= 0 && !string.IsNullOrWhiteSpace(section.RepeatKeyPrefix)
@@ -35,8 +37,47 @@ namespace LinkStudio.Core.Workspaces
                 ? $"{section.RepeatKeyPrefix}[{repeatIndex}].{field.FieldKey}"
                 : field.FieldKey;
 
+        public static string BuildBitRawStateKey(string protocolKey) => $"{protocolKey}{BitRawStateSuffix}";
+
+        /// <summary>
+        /// 按规则 Id 优先查找协议规则；若 Id 不存在（如重新导入 .lp 后），自动按规则名称回退匹配。
+        /// </summary>
+        public static CustomProtocolRule? ResolveProtocolRule(
+            IReadOnlyList<CustomProtocolRule> rules,
+            string? ruleIdOrName,
+            string? fallbackRuleName = null)
+        {
+            if (rules is null || rules.Count == 0)
+            {
+                return null;
+            }
+
+            if (!string.IsNullOrWhiteSpace(ruleIdOrName))
+            {
+                var byId = rules.FirstOrDefault(r => string.Equals(r.Id, ruleIdOrName, StringComparison.Ordinal));
+                if (byId is not null)
+                {
+                    return byId;
+                }
+
+                var byName = rules.FirstOrDefault(r => string.Equals(r.Name, ruleIdOrName, StringComparison.OrdinalIgnoreCase));
+                if (byName is not null)
+                {
+                    return byName;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(fallbackRuleName))
+            {
+                return rules.FirstOrDefault(r => string.Equals(r.Name, fallbackRuleName, StringComparison.OrdinalIgnoreCase));
+            }
+
+            return null;
+        }
+
         /// <summary>
         /// 增量回填：仅更新当前帧中实际出现的字段，绝不清空同一分组内由其他指令回填的字段。
+        /// 支持短键名无下标匹配（如 mac 自动匹配 items[*].mac），免疫 TLV 缺项或乱序。
         /// </summary>
         public static int ApplyParsedFrame(
             ConfigFormSection section,
@@ -60,11 +101,18 @@ namespace LinkStudio.Core.Workspaces
             }
 
             var incoming = new Dictionary<string, ParsedField>(StringComparer.OrdinalIgnoreCase);
+            var shortKeys = new Dictionary<string, ParsedField>(StringComparer.OrdinalIgnoreCase);
             foreach (var f in frame.Fields)
             {
                 if (!string.IsNullOrWhiteSpace(f.Key))
                 {
                     incoming[f.Key] = f;
+                    var dotIdx = f.Key.LastIndexOf('.');
+                    if (dotIdx >= 0 && dotIdx < f.Key.Length - 1)
+                    {
+                        var leaf = f.Key[(dotIdx + 1)..];
+                        shortKeys.TryAdd(leaf, f);
+                    }
                 }
             }
 
@@ -76,7 +124,7 @@ namespace LinkStudio.Core.Workspaces
                 {
                     foreach (var field in section.Fields)
                     {
-                        updated += ApplySingleField(section, field, idx, incoming, formValues);
+                        updated += ApplySingleField(section, field, idx, incoming, shortKeys, formValues);
                     }
                 }
             }
@@ -84,7 +132,7 @@ namespace LinkStudio.Core.Workspaces
             {
                 foreach (var field in section.Fields)
                 {
-                    updated += ApplySingleField(section, field, -1, incoming, formValues);
+                    updated += ApplySingleField(section, field, -1, incoming, shortKeys, formValues);
                 }
             }
 
@@ -96,6 +144,7 @@ namespace LinkStudio.Core.Workspaces
             ConfigFormField field,
             int repeatIndex,
             Dictionary<string, ParsedField> incoming,
+            Dictionary<string, ParsedField> shortKeys,
             IDictionary<string, string> formValues)
         {
             if (string.IsNullOrWhiteSpace(field.FieldKey))
@@ -106,7 +155,12 @@ namespace LinkStudio.Core.Workspaces
             var protoKey = BuildProtocolKey(section, field, repeatIndex);
             if (!incoming.TryGetValue(protoKey, out var parsedField))
             {
-                return 0;
+                var isPlainShortKey = !protoKey.Contains('.', StringComparison.Ordinal) &&
+                                      !protoKey.Contains('[', StringComparison.Ordinal);
+                if (!isPlainShortKey || !shortKeys.TryGetValue(protoKey, out parsedField))
+                {
+                    return 0;
+                }
             }
 
             var stateKey = BuildFieldStateKey(section, field, repeatIndex);
@@ -115,6 +169,7 @@ namespace LinkStudio.Core.Workspaces
             {
                 if (TryExtractUnsignedLong(parsedField, out var maskVal))
                 {
+                    formValues[BuildBitRawStateKey(protoKey)] = maskVal.ToString(CultureInfo.InvariantCulture);
                     var isSet = ((maskVal >> Math.Clamp(bitOffset, 0, 63)) & 1UL) != 0;
                     formValues[stateKey] = isSet ? "1" : "0";
                     return 1;
@@ -133,6 +188,7 @@ namespace LinkStudio.Core.Workspaces
             {
                 if (TryExtractUnsignedLong(parsedField, out var maskVal))
                 {
+                    formValues[BuildBitRawStateKey(protoKey)] = maskVal.ToString(CultureInfo.InvariantCulture);
                     var activeBits = new List<string>();
                     foreach (var opt in field.Options)
                     {
@@ -226,10 +282,19 @@ namespace LinkStudio.Core.Workspaces
 
             if (field.BitOffset is int bitOffset)
             {
-                bitAccumulators.TryGetValue(protoKey, out var acc);
+                if (!bitAccumulators.TryGetValue(protoKey, out var acc))
+                {
+                    acc = TryReadRawBitBaseline(formValues, protoKey);
+                }
+
+                var bitMask = 1UL << Math.Clamp(bitOffset, 0, 63);
                 if (IsTruthy(rawVal, null))
                 {
-                    acc |= 1UL << Math.Clamp(bitOffset, 0, 63);
+                    acc |= bitMask;
+                }
+                else
+                {
+                    acc &= ~bitMask;
                 }
 
                 bitAccumulators[protoKey] = acc;
@@ -238,7 +303,15 @@ namespace LinkStudio.Core.Workspaces
 
             if (field.Kind == ConfigFieldKind.BitGroupInline)
             {
-                ulong acc = 0;
+                var acc = TryReadRawBitBaseline(formValues, protoKey);
+                foreach (var opt in field.Options)
+                {
+                    if (int.TryParse(opt.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var optBit) && optBit >= 0 && optBit < 64)
+                    {
+                        acc &= ~(1UL << optBit);
+                    }
+                }
+
                 foreach (var part in rawVal.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 {
                     if (int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out var b) && b >= 0 && b < 64)
@@ -259,6 +332,12 @@ namespace LinkStudio.Core.Workspaces
 
             result[protoKey] = rawVal;
         }
+
+        private static ulong TryReadRawBitBaseline(IReadOnlyDictionary<string, string> formValues, string protoKey) =>
+            formValues.TryGetValue(BuildBitRawStateKey(protoKey), out var rawBaseStr) &&
+            ulong.TryParse(rawBaseStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rawBase)
+                ? rawBase
+                : 0UL;
 
         public static string FormatDisplayValue(string? raw, ConfigDisplayFormat format)
         {
@@ -307,9 +386,23 @@ namespace LinkStudio.Core.Workspaces
                 return frame.IsValid;
             }
 
+            var expectKey = action.ExpectFieldKey.Trim();
+            var isPlainExpectShortKey = !expectKey.Contains('.', StringComparison.Ordinal) &&
+                                        !expectKey.Contains('[', StringComparison.Ordinal);
+
             foreach (var f in frame.Fields)
             {
-                if (!string.Equals(f.Key, action.ExpectFieldKey, StringComparison.OrdinalIgnoreCase))
+                var matchedKey = string.Equals(f.Key, expectKey, StringComparison.OrdinalIgnoreCase);
+                if (!matchedKey && isPlainExpectShortKey)
+                {
+                    var dotIdx = f.Key.LastIndexOf('.');
+                    if (dotIdx >= 0 && dotIdx < f.Key.Length - 1)
+                    {
+                        matchedKey = string.Equals(f.Key[(dotIdx + 1)..], expectKey, StringComparison.OrdinalIgnoreCase);
+                    }
+                }
+
+                if (!matchedKey)
                 {
                     continue;
                 }

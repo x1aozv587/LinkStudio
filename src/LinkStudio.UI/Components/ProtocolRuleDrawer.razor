@@ -323,9 +323,9 @@
 
                             <button type="button"
                                     class="ls-btn-subtle"
-                                    title="复制此条规则（深拷贝所有字段，方便改 cmd 复用）"
+                                    title="创建此条规则的独立副本（深拷贝所有字段，方便修改 cmd 复用）"
                                     @onclick="() => DuplicateRuleAsync(rule)">
-                                复制
+                                创建副本
                             </button>
 
                             <button type="button"
@@ -1156,11 +1156,21 @@
             }
 
             var content = await File.ReadAllTextAsync(path, Encoding.UTF8);
-            var doc = LinkProtocolFile.TryDeserialize(content, regenerateRuleIds: true);
+            var doc = LinkProtocolFile.TryDeserialize(content, regenerateRuleIds: false);
             if (doc is null || doc.Rules.Count == 0)
             {
                 ShowIoNotice("文件格式无效，请确认是合法的 .lp / JSON 协议文件。", isError: true);
                 return;
+            }
+
+            var existingIds = new HashSet<string>(Rules.Select(r => r.Id), StringComparer.Ordinal);
+            foreach (var imported in doc.Rules)
+            {
+                if (string.IsNullOrWhiteSpace(imported.Id) || !existingIds.Add(imported.Id))
+                {
+                    imported.Id = Guid.NewGuid().ToString("N")[..8];
+                    existingIds.Add(imported.Id);
+                }
             }
 
             Rules.AddRange(doc.Rules);

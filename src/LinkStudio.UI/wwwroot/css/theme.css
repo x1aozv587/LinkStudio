@@ -7870,3 +7870,112 @@ input[type="number"] {
     font-family: inherit;
     font-size: 11px;
 }
+
+/* 配置表单字段 Key 可搜索下拉组合框 */
+.ls-cf-key-combo {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex: 1 1 0;
+    min-width: 140px;
+}
+
+.ls-cf-key-combo-input {
+    width: 100%;
+    padding-right: 28px !important;
+}
+
+.ls-cf-key-combo-toggle {
+    position: absolute;
+    right: 3px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 24px;
+    height: 24px;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ls-text-secondary);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.ls-cf-key-combo-toggle:hover {
+    background: var(--ls-accent-soft);
+    color: var(--ls-accent);
+}
+
+.ls-cf-key-combo-menu {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(100% + 4px);
+    z-index: 40;
+    max-height: 220px;
+    overflow-y: auto;
+    padding: 4px;
+    border-radius: 8px;
+    border: 1px solid var(--ls-border-strong);
+    background: var(--ls-bg-elevated);
+    box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.ls-cf-key-combo-menu.is-upward {
+    top: auto;
+    bottom: calc(100% + 4px);
+}
+
+.ls-cf-key-combo-opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 8px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ls-text-primary);
+    text-align: left;
+    cursor: pointer;
+    font-size: 12px;
+}
+
+.ls-cf-key-combo-opt:hover {
+    background: var(--ls-bg-subtle);
+}
+
+.ls-cf-key-combo-opt.is-selected {
+    background: var(--ls-accent-soft);
+    color: var(--ls-accent);
+    font-weight: 600;
+}
+
+.ls-cf-key-combo-opt-key {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ls-cf-key-combo-opt-label {
+    color: var(--ls-text-muted);
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex-shrink: 1;
+}
+
+.ls-cf-key-combo-empty {
+    padding: 8px;
+    font-size: 11.5px;
+    color: var(--ls-text-muted);
+    text-align: center;
+}
