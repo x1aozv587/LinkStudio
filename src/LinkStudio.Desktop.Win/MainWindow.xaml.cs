@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private readonly IPresetWindowService _presetWindowService;
     private readonly IDetachedWindowService _detachedWindowService;
     private readonly WindowsDeviceChangeMonitor _deviceChangeMonitor;
+    private readonly WindowsAppUpdateService _appUpdateService;
     private readonly WorkbenchSettings _workbenchSettings;
     private readonly IAppsSettingsService _settingsService;
     private readonly TerminalSessionHub _sessionHub;
@@ -34,6 +35,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         _deviceChangeMonitor = new WindowsDeviceChangeMonitor();
+        _appUpdateService = new WindowsAppUpdateService();
 
         var serviceCollection = new ServiceCollection();
         serviceCollection.AddWpfBlazorWebView();
@@ -43,6 +45,7 @@ public partial class MainWindow : Window
         serviceCollection.AddSingleton<IPresetWindowService, WindowsPresetWindowService>();
         serviceCollection.AddSingleton<IDetachedWindowService, WindowsDetachedWindowService>();
         serviceCollection.AddSingleton<IDeviceChangeMonitor>(_deviceChangeMonitor);
+        serviceCollection.AddSingleton<IAppUpdateService>(_appUpdateService);
         serviceCollection.AddSingleton<IAppsSettingsService>(_ => new AppsSettingsService());
         serviceCollection.AddSingleton<IWorkspaceStore>(_ => new JsonWorkspaceStore());
         serviceCollection.AddSingleton<WorkbenchSettings>();
@@ -95,6 +98,7 @@ public partial class MainWindow : Window
             _presetWindowService.Close();
             _detachedWindowService.CloseAll();
             _deviceChangeMonitor.Dispose();
+            _appUpdateService.Dispose();
             _ = _workspaceState.FlushPendingSavesAsync();
             _ = _sessionHub.CloseActiveDeviceAsync();
             _ = _workspaceChannels.DisposeAsync();

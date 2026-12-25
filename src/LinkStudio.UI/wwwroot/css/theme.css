@@ -7979,3 +7979,206 @@ input[type="number"] {
     color: var(--ls-text-muted);
     text-align: center;
 }
+
+/* ==================== 软件更新卡片与侧栏更新红点 ==================== */
+.ls-rail-update-dot {
+    position: absolute;
+    top: -2px;
+    right: -3px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ls-accent);
+    box-shadow: 0 0 0 2px var(--ls-bg-rail, var(--ls-bg-surface));
+}
+
+.ls-rail-update-dot.is-ready {
+    background: var(--ls-rx, #10b981);
+}
+
+.ls-settings-nav-badge {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ls-accent);
+    margin-left: auto;
+    flex-shrink: 0;
+}
+
+.ls-update-mode-select {
+    min-width: 220px;
+}
+
+.ls-update-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.ls-update-status-banner {
+    margin: 4px 16px 12px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    background: var(--ls-bg-subtle);
+    color: var(--ls-text-secondary);
+    border: 1px solid var(--ls-border);
+}
+
+.ls-update-status-banner.is-ok {
+    background: color-mix(in srgb, var(--ls-rx, #10b981) 12%, transparent);
+    border-color: color-mix(in srgb, var(--ls-rx, #10b981) 35%, transparent);
+    color: var(--ls-text-primary);
+}
+
+.ls-update-status-banner.is-accent {
+    background: var(--ls-accent-soft);
+    border-color: color-mix(in srgb, var(--ls-accent) 35%, transparent);
+    color: var(--ls-text-primary);
+}
+
+.ls-update-status-banner.is-error {
+    background: color-mix(in srgb, #ef4444 12%, transparent);
+    border-color: color-mix(in srgb, #ef4444 35%, transparent);
+    color: #dc2626;
+}
+
+.ls-update-release-card {
+    margin: 0 16px 16px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--ls-border-strong);
+    background: var(--ls-bg-surface);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.ls-update-release-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.ls-update-release-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 13.5px;
+    color: var(--ls-text-primary);
+}
+
+.ls-update-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.ls-update-pill.is-stable {
+    background: color-mix(in srgb, var(--ls-rx, #10b981) 15%, transparent);
+    color: var(--ls-rx, #059669);
+}
+
+.ls-update-pill.is-pre {
+    background: var(--ls-accent-soft);
+    color: var(--ls-accent);
+}
+
+.ls-update-release-meta {
+    font-size: 12px;
+    color: var(--ls-text-muted);
+}
+
+.ls-update-notes {
+    margin: 0;
+    padding: 10px 12px;
+    max-height: 196px;
+    overflow-y: auto;
+    border-radius: 8px;
+    border: 1px solid var(--ls-border);
+    background: var(--ls-bg-canvas);
+    color: var(--ls-text-secondary);
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 1.6;
+    word-break: break-word;
+    user-select: text;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.ls-update-note-h {
+    font-weight: 700;
+    color: var(--ls-text-primary);
+    margin-top: 4px;
+}
+
+.ls-update-note-h:first-child {
+    margin-top: 0;
+}
+
+.ls-update-note-li {
+    padding-left: 4px;
+}
+
+.ls-update-notes strong {
+    color: var(--ls-text-primary);
+    font-weight: 600;
+}
+
+.ls-update-notes code {
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--ls-bg-subtle);
+    color: var(--ls-text-primary);
+    font-family: var(--ls-font-mono);
+    font-size: 11.5px;
+}
+
+.ls-update-progress-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.ls-update-progress-track {
+    width: 100%;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--ls-bg-subtle);
+    overflow: hidden;
+}
+
+.ls-update-progress-bar {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--ls-accent);
+    transition: width 0.14s ease;
+}
+
+.ls-update-progress-meta {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--ls-text-secondary);
+}
+
+.ls-update-release-footer {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.ls-update-preserve-hint {
+    font-size: 11.5px;
+    color: var(--ls-text-muted);
+}

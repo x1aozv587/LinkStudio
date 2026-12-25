@@ -1,3 +1,4 @@
+@using LinkStudio.Core.Models
 @using LinkStudio.Core.Protocols.Custom
 @using LinkStudio.Core.Services
 @using LinkStudio.Core.Services.Interfaces
@@ -112,15 +113,30 @@
         </div>
 
         <div class="ls-rail-bottom">
+            @{
+                var hasUpdate = _settings.Studio.UpdateMode != AppUpdateMode.Disabled && UpdateService.HasUpdateNotification;
+                var isUpdateReady = UpdateService.Status == AppUpdateStatus.ReadyToInstall;
+                var settingsTitle = hasUpdate && UpdateService.LatestRelease is not null
+                    ? (isUpdateReady
+                        ? $"全局设置（新版本 {UpdateService.LatestRelease.TagName} 已就绪，点击重启更新）"
+                        : $"全局设置（发现新版本 {UpdateService.LatestRelease.TagName}）")
+                    : "全局设置";
+            }
             <button type="button"
                     class="ls-rail-btn @(_activePage == AppPage.Settings ? "is-active" : string.Empty)"
-                    title="全局设置"
-                    aria-label="全局设置"
+                    title="@settingsTitle"
+                    aria-label="@settingsTitle"
                     @onclick="() => SelectBuiltInPage(AppPage.Settings)">
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <circle cx="12" cy="12" r="3" />
-                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                </svg>
+                <span class="ls-rail-ws-icon-wrap">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="3" />
+                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                    </svg>
+                    @if (hasUpdate)
+                    {
+                        <span class="ls-rail-update-dot @(isUpdateReady ? "is-ready" : string.Empty)" aria-hidden="true"></span>
+                    }
+                </span>
                 <span class="ls-rail-label">设置</span>
             </button>
         </div>
@@ -260,6 +276,9 @@
     private IFilePickerService FilePicker { get; set; } = default!;
 
     [Inject]
+    private IAppUpdateService UpdateService { get; set; } = default!;
+
+    [Inject]
     private WorkbenchSettings _settings { get; set; } = default!;
 
     private readonly List<string> _workspaceHistory = [];
@@ -283,6 +302,7 @@
         _settings.Changed += HandleSettingsChanged;
         WorkspaceState.Changed += HandleWorkspaceStateChanged;
         DetachedWindows.Changed += HandleDetachedWindowsChanged;
+        UpdateService.StateChanged += HandleUpdateStateChanged;
 
         try
         {
@@ -297,9 +317,21 @@
         _settingsLoaded = true;
         ApplyAppLoggingIfChanged(force: true);
         RunStartupLogRetentionCleanup();
+        UpdateService.TriggerStartupCheck(
+            _settings.Studio.UpdateMode,
+            _settings.Studio.IncludePrereleaseUpdates,
+            _settings.Studio.GetResolvedUpdateDownloadDirectory());
         _settings.NotifyChanged();
 
         await WorkspaceState.EnsureLoadedAsync();
+    }
+
+    private void HandleUpdateStateChanged()
+    {
+        if (!_disposed)
+        {
+            _ = InvokeAsync(StateHasChanged);
+        }
     }
 
     private void RunStartupLogRetentionCleanup()
@@ -700,6 +732,7 @@
         _settings.Changed -= HandleSettingsChanged;
         WorkspaceState.Changed -= HandleWorkspaceStateChanged;
         DetachedWindows.Changed -= HandleDetachedWindowsChanged;
+        UpdateService.StateChanged -= HandleUpdateStateChanged;
         _saveDebounceCts?.Cancel();
         _saveDebounceCts?.Dispose();
 
