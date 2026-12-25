@@ -82,6 +82,28 @@ namespace LinkStudio.Core.Tests
             Assert.Equal(16, loaded.Receive.FontSize);
         }
 
+        [Fact]
+        public async Task SaveSettingsAsync_HandlesConcurrentSavesAcrossInstancesWithoutTmpCollision()
+        {
+            var path = Path.Combine(_tempDir, "concurrent", "settings.json");
+            using var serviceA = new AppsSettingsService(path);
+            using var serviceB = new AppsSettingsService(path);
+
+            var tasks = Enumerable.Range(0, 12).Select(i =>
+            {
+                var cfg = AppsSettings.CreateDefault();
+                cfg.Receive.FontSize = 12 + (i % 8);
+                return (i % 2 == 0 ? serviceA : serviceB).SaveSettingsAsync(cfg);
+            });
+
+            await Task.WhenAll(tasks);
+
+            var loaded = await serviceA.LoadSettingsAsync();
+            Assert.InRange(loaded.Receive.FontSize, 12, 19);
+            var leftovers = Directory.GetFiles(Path.Combine(_tempDir, "concurrent"), "*.tmp");
+            Assert.Empty(leftovers);
+        }
+
         public void Dispose()
         {
             if (Directory.Exists(_tempDir))
