@@ -189,14 +189,14 @@ namespace LinkStudio.Core.Tests
                 ErrorMessage: null,
                 Fields:
                 [
-                    ParsedField.Text("items[0].mac", "BD 01 AB 00 00 C8"),
-                    ParsedField.Text("items[1].imei", "016879000000603")
+                    ParsedField.Text("items[0].mac", "00 11 22 33 44 55"),
+                    ParsedField.Text("items[1].imei", "860000000000001")
                 ]);
 
             var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             Assert.Equal(2, ConfigFormMapper.ApplyParsedFrame(section, frame, values));
-            Assert.Equal("BD 01 AB 00 00 C8", values["mac"]);
-            Assert.Equal("016879000000603", values["imei"]);
+            Assert.Equal("00 11 22 33 44 55", values["mac"]);
+            Assert.Equal("860000000000001", values["imei"]);
             Assert.False(values.ContainsKey("iccid"));
         }
 
@@ -205,17 +205,17 @@ namespace LinkStudio.Core.Tests
         {
             var section = new ConfigFormSection
             {
-                Title = "Extra Control",
+                Title = "Feature Control",
                 Layout = ConfigSectionLayout.BitMatrix,
                 Fields =
                 [
-                    new ConfigFormField { Label = "Bit 0", FieldKey = "extraEnableLo", BitOffset = 0, Kind = ConfigFieldKind.Checkbox },
-                    new ConfigFormField { Label = "Bit 7", FieldKey = "extraEnableLo", BitOffset = 7, Kind = ConfigFieldKind.Checkbox }
+                    new ConfigFormField { Label = "Bit 0", FieldKey = "featureMask", BitOffset = 0, Kind = ConfigFieldKind.Checkbox },
+                    new ConfigFormField { Label = "Bit 7", FieldKey = "featureMask", BitOffset = 7, Kind = ConfigFieldKind.Checkbox }
                 ]
             };
 
             var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            const ulong rxMask = 0xFFFF6F7FUL; // bit 26..31 为保留高位 1，bit 0 = 1，bit 7 = 0
+            const ulong rxMask = 0xF0000005UL; // 高 4 位为保留位 1，bit 0 = 1，bit 7 = 0
             var frame = new ParsedFrame(
                 ProtocolName: "Ctrl",
                 FrameType: "Ctrl",
@@ -224,19 +224,19 @@ namespace LinkStudio.Core.Tests
                 RawText: "00",
                 IsValid: true,
                 ErrorMessage: null,
-                Fields: [ParsedField.Number("items[0].extraEnableLo", rxMask)]);
+                Fields: [ParsedField.Number("items[0].featureMask", rxMask)]);
 
             Assert.Equal(2, ConfigFormMapper.ApplyParsedFrame(section, frame, values));
-            Assert.Equal("1", values["extraEnableLo@bit0"]);
-            Assert.Equal("0", values["extraEnableLo@bit7"]);
+            Assert.Equal("1", values["featureMask@bit0"]);
+            Assert.Equal("0", values["featureMask@bit7"]);
 
-            // 关闭 bit 0、开启 bit 7，高保留位（bit 26..31 等）必须原样保留
-            values["extraEnableLo@bit0"] = "0";
-            values["extraEnableLo@bit7"] = "1";
+            // 关闭 bit 0、开启 bit 7，高保留位必须原样保留
+            values["featureMask@bit0"] = "0";
+            values["featureMask@bit7"] = "1";
 
             var tx = ConfigFormMapper.BuildWriteFieldValues(section, values);
             const ulong expected = (rxMask & ~(1UL << 0)) | (1UL << 7);
-            Assert.Equal(expected.ToString(), tx["extraEnableLo"]);
+            Assert.Equal(expected.ToString(), tx["featureMask"]);
         }
 
         [Fact]
@@ -244,12 +244,12 @@ namespace LinkStudio.Core.Tests
         {
             var rules = new List<CustomProtocolRule>
             {
-                new() { Id = "new-id-123", Name = "EV-07B USB · 0x02 通用配置" }
+                new() { Id = "new-id-123", Name = "Demo Binary Config" }
             };
 
             Assert.Same(rules[0], ConfigFormMapper.ResolveProtocolRule(rules, "new-id-123"));
-            Assert.Same(rules[0], ConfigFormMapper.ResolveProtocolRule(rules, "old-id-999", "EV-07B USB · 0x02 通用配置"));
-            Assert.Same(rules[0], ConfigFormMapper.ResolveProtocolRule(rules, "EV-07B USB · 0x02 通用配置"));
+            Assert.Same(rules[0], ConfigFormMapper.ResolveProtocolRule(rules, "old-id-999", "Demo Binary Config"));
+            Assert.Same(rules[0], ConfigFormMapper.ResolveProtocolRule(rules, "Demo Binary Config"));
             Assert.Null(ConfigFormMapper.ResolveProtocolRule(rules, "unknown"));
         }
     }
