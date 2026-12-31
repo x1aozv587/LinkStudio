@@ -558,12 +558,15 @@
     }
 
     /// <summary>
-    /// 规则变更时重新编译当前窗口规则、同步到主窗口高亮，并基于保留的 20 万条历史全量重扫。
+    /// 规则变更时重新编译当前窗口规则、同步到主窗口高亮，并合并保留已缓存的历史命中与主终端 20 万条历史全量重扫。
     /// </summary>
     private void RebuildRulesAndRescan()
     {
         _compiledRules = TerminalFilterEngine.CompileEnabledRules(_rules);
         SessionHub.SetWindowCompiledRules(WindowId, _compiledRules);
+
+        // 先保留当前搜索窗已独立缓存的历史命中，避免主终端清屏或滚出缓冲后，增改规则导致旧命中瞬间丢失。
+        var previousMatches = _matchedEntries.Count > 0 ? _matchedEntries.ToArray() : [];
 
         _matchedEntries.Clear();
         _matchedEntryIds.Clear();
@@ -581,9 +584,35 @@
 
         var entries = SessionHub.GetEntriesSnapshot();
         var displayMode = Settings.Serial.DisplayMode;
-        for (var i = 0; i < entries.Count; i++)
+
+        // 按 EntryId 升序双指针归并历史缓存与主终端当前快照，自动去重并保持时间顺序。
+        var pIdx = 0;
+        var eIdx = 0;
+        while (pIdx < previousMatches.Length || eIdx < entries.Count)
         {
-            var entry = entries[i];
+            TerminalLogEntry entry;
+            if (eIdx >= entries.Count)
+            {
+                entry = previousMatches[pIdx++];
+            }
+            else if (pIdx >= previousMatches.Length)
+            {
+                entry = entries[eIdx++];
+            }
+            else if (previousMatches[pIdx].EntryId < entries[eIdx].EntryId)
+            {
+                entry = previousMatches[pIdx++];
+            }
+            else if (entries[eIdx].EntryId < previousMatches[pIdx].EntryId)
+            {
+                entry = entries[eIdx++];
+            }
+            else
+            {
+                entry = entries[eIdx++];
+                pIdx++;
+            }
+
             if (entry.EntryId <= _clearedUpToEntryId)
             {
                 continue;
@@ -780,8 +809,6 @@
         {
             _rulesExpanded = true;
         }
-
-        RebuildRulesAndRescan();
     }
 
     private void UpdateLocalRule(Guid id, Action<TerminalFilterRule> mutate)
