@@ -8798,6 +8798,129 @@ input[type="number"] {
     color: var(--ls-text-primary);
 }
 
+/* ==================== 波形图 Shift 区间框选统计 ==================== */
+.ls-wave-svg.is-selecting {
+    cursor: col-resize;
+}
+
+.ls-wave-sel-rect {
+    fill: var(--ls-accent);
+    fill-opacity: 0.14;
+    pointer-events: none;
+}
+
+.ls-wave-sel-edge {
+    stroke: var(--ls-accent);
+    stroke-width: 1.6;
+    pointer-events: none;
+}
+
+.ls-wave-sel-handle {
+    fill: var(--ls-bg-surface);
+    stroke: var(--ls-accent);
+    stroke-width: 1.6;
+    pointer-events: none;
+}
+
+.ls-wave-minimap-sel {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: color-mix(in srgb, var(--ls-rx, #10b981) 28%, transparent);
+    border-left: 1.5px solid var(--ls-rx, #10b981);
+    border-right: 1.5px solid var(--ls-rx, #10b981);
+    pointer-events: none;
+    z-index: 2;
+}
+
+.ls-wave-stats-card {
+    margin: 6px 0 4px;
+    padding: 8px 12px;
+    border-radius: 9px;
+    border: 1px solid color-mix(in srgb, var(--ls-accent) 35%, var(--ls-border));
+    background: var(--ls-bg-elevated);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.ls-wave-stats-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 11.5px;
+    color: var(--ls-text-secondary);
+}
+
+.ls-wave-stats-summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.ls-wave-stats-summary strong {
+    color: var(--ls-text-primary);
+}
+
+.ls-wave-stats-badge {
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--ls-accent-soft);
+    color: var(--ls-accent);
+    font-weight: 600;
+    font-size: 11px;
+}
+
+.ls-wave-stats-sep {
+    opacity: 0.45;
+}
+
+.ls-wave-stats-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.ls-wave-stats-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.ls-wave-stats-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: var(--ls-bg-canvas);
+    font-size: 11.5px;
+}
+
+.ls-wave-stats-key {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 110px;
+    color: var(--ls-text-primary);
+}
+
+.ls-wave-stats-metric {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    color: var(--ls-text-primary);
+}
+
+.ls-wave-stats-metric small {
+    color: var(--ls-text-muted);
+    font-size: 10.5px;
+}
+
 .ls-update-progress-wrap {
     display: flex;
     flex-direction: column;
