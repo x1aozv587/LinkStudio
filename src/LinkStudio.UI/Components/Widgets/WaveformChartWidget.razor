@@ -166,11 +166,16 @@
             var slicedList = BuildVisibleSlices();
             var bounds = ComputeSliceBounds(slicedList);
             var fullBounds = ComputeYBounds(VisibleSeries);
-            var hover = ComputeHoverState(slicedList, bounds);
+            var hover = (_isSelectingRange || _isPanningChart) ? null : ComputeHoverState(slicedList, bounds);
+            var selOverlay = ComputeSelectionOverlay(slicedList);
+            var rangeStats = ComputeRangeStats(slicedList);
 
             <div class="ls-wave-main-wrap">
-                <svg class="ls-wave-svg"
+                <svg class="ls-wave-svg @(_isSelectingRange ? "is-selecting" : string.Empty)"
                      @ref="_svgRef"
+                     data-sel-x1="@(selOverlay is not null ? F(selOverlay.Value.X1) : string.Empty)"
+                     data-sel-x2="@(selOverlay is not null ? F(selOverlay.Value.X2) : string.Empty)"
+                     data-can-pan="@(IsZoomedOrPanned ? "1" : "0")"
                      viewBox="0 0 880 264"
                      preserveAspectRatio="xMidYMid meet"
                      role="img"
@@ -193,6 +198,25 @@
                     {
                         var zeroY = MapY(0, bounds.Min, bounds.Max);
                         <line x1="@PlotLeft" y1="@F(zeroY)" x2="@PlotRight" y2="@F(zeroY)" class="ls-wave-zero-line" />
+                    }
+
+                    <!-- Shift 区间框选高亮遮罩与可拖拽微调的左右把手（锚定在真实时间戳上，不随视窗漂移） -->
+                    @if (selOverlay is { } ov)
+                    {
+                        var midY = (PlotTop + PlotBottom) / 2.0;
+                        <g class="ls-wave-sel-layer">
+                            <rect x="@F(ov.X1)" y="@PlotTop" width="@F(Math.Max(1.0, ov.X2 - ov.X1))" height="@PlotHeight" class="ls-wave-sel-rect" />
+                            @if (ov.ShowLeftEdge)
+                            {
+                                <line x1="@F(ov.X1)" y1="@PlotTop" x2="@F(ov.X1)" y2="@PlotBottom" class="ls-wave-sel-edge" />
+                                <rect x="@F(ov.X1 - 3.5)" y="@F(midY - 14)" width="7" height="28" rx="3" class="ls-wave-sel-handle" />
+                            }
+                            @if (ov.ShowRightEdge)
+                            {
+                                <line x1="@F(ov.X2)" y1="@PlotTop" x2="@F(ov.X2)" y2="@PlotBottom" class="ls-wave-sel-edge" />
+                                <rect x="@F(ov.X2 - 3.5)" y="@F(midY - 14)" width="7" height="28" rx="3" class="ls-wave-sel-handle" />
+                            }
+                        </g>
                     }
 
                     <!-- 多通道折线（开启滤波时原始曲线半透明，虚线叠加滤波结果便于同屏对比算法效果） -->
@@ -279,8 +303,48 @@
                 </svg>
             </div>
 
+            <!-- Shift 框选区间统计浮卡（类 Nordic PPK2：Δt、样本数、Min / Max / Avg / 峰峰值） -->
+            @if (rangeStats is not null)
+            {
+                <div class="ls-wave-stats-card">
+                    <div class="ls-wave-stats-head ls-mono">
+                        <div class="ls-wave-stats-summary">
+                            <span class="ls-wave-stats-badge">区间统计</span>
+                            <span>Δt = <strong>@FormatElapsedMs(rangeStats.DurationMs)</strong></span>
+                            <span class="ls-wave-stats-sep">·</span>
+                            <span>@rangeStats.StartTimeText → @rangeStats.EndTimeText</span>
+                            <span class="ls-wave-stats-sep">·</span>
+                            <span><strong>@rangeStats.PrimarySampleCount</strong> 点</span>
+                        </div>
+                        <div class="ls-wave-stats-actions">
+                            <button type="button" class="ls-link-btn" @onclick="ZoomToSelectionAsync">放大到选区</button>
+                            <button type="button" class="ls-link-btn" @onclick="ClearSelection">清除 (Esc)</button>
+                        </div>
+                    </div>
+
+                    <div class="ls-wave-stats-grid ls-mono">
+                        @foreach (var item in rangeStats.SeriesStats)
+                        {
+                            <div class="ls-wave-stats-row">
+                                <span class="ls-wave-stats-key">
+                                    <span class="ls-channel-dot" style="background: @item.Color;"></span>
+                                    <strong>@item.Key</strong>
+                                </span>
+                                <span class="ls-wave-stats-metric"><small>Min</small>@FormatPreciseValue(item.Min)@item.Unit</span>
+                                <span class="ls-wave-stats-metric"><small>Max</small>@FormatPreciseValue(item.Max)@item.Unit</span>
+                                <span class="ls-wave-stats-metric"><small>Avg</small><strong>@FormatPreciseValue(item.Avg)@item.Unit</strong></span>
+                                <span class="ls-wave-stats-metric"><small>Vpp</small>@FormatPreciseValue(item.PeakToPeak)@item.Unit</span>
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+
             <!-- 底部全量缩略图预览窗口 + 可左右平移/缩放的拖拽滑块 -->
             <div class="ls-wave-nav-section">
+                @{
+                    var miniSel = ComputeMinimapSelection(slicedList);
+                }
                 <div class="ls-wave-minimap"
                      @ref="_minimapRef"
                      data-start="@ViewStart.ToString("F4", CultureInfo.InvariantCulture)"
@@ -302,6 +366,14 @@
                                       points="@miniPts" />
                         }
                     </svg>
+
+                    <!-- Shift 框选区间在全量缩略图上的对应高亮带 -->
+                    @if (miniSel is { } ms)
+                    {
+                        <div class="ls-wave-minimap-sel"
+                             style="left: @Pct(ms.Start); width: @Pct(Math.Max(0.005, ms.End - ms.Start));"
+                             aria-hidden="true"></div>
+                    }
 
                     <!-- 左右未选中遮罩 -->
                     <div class="ls-wave-curtain ls-wave-curtain-left"
@@ -337,7 +409,7 @@
                         }
                         else
                         {
-                            <span class="ls-nav-tip">滚轮缩放波形（自动暂停）· 拖动预览条回看历史</span>
+                            <span class="ls-nav-tip">滚轮缩放 · 放大后可直接左键拖波形平移 · Shift+左键框选统计</span>
                         }
                     </div>
                 </div>
@@ -433,6 +505,16 @@
     private double _filterAlpha = 0.25;
     private double? _hoverSvgX;
     private double? _hoverSvgY;
+    private double? _selStartTs;
+    private double? _selEndTs;
+    private double _dragOrigStartTs;
+    private double _dragOrigEndTs;
+    private double _dragAnchorTs;
+    private bool _isSelectingRange;
+    private bool _isPanningChart;
+    private double _panOrigStart;
+    private double _panOrigEnd;
+    private double _panAnchorRatio;
     private IReadOnlyList<NumericSeriesSnapshot>? _frozenSeries;
 
     private ElementReference _svgRef;
@@ -447,7 +529,9 @@
 
     private bool IsZoomedOrPanned => ViewStart > 0.005 || ViewEnd < 0.995;
 
-    // 缩放或回看历史期间使用定格快照，防止放大查看细节时曲线不断移动；回到全量范围后自动恢复实时流。
+    private bool HasRangeSelection => _selStartTs.HasValue && _selEndTs.HasValue;
+
+    // 仅在缩放或回看历史期间使用定格快照；Shift 选区锚定在真实时间戳上，即使窗口持续实时右移，选区也固定粘在原始数据段上不漂移。
     private IReadOnlyList<NumericSeriesSnapshot> EffectiveSeries =>
         IsZoomedOrPanned && _frozenSeries is not null ? _frozenSeries : AllSeries;
 
@@ -487,6 +571,23 @@
         double FocusY,
         HoverPointInfo FocusItem,
         List<HoverPointInfo> Items);
+
+    private sealed record SeriesRangeStat(
+        string Key,
+        string Color,
+        string? Unit,
+        int SampleCount,
+        double Min,
+        double Max,
+        double Avg,
+        double PeakToPeak);
+
+    private sealed record RangeStatsSnapshot(
+        long DurationMs,
+        string StartTimeText,
+        string EndTimeText,
+        int PrimarySampleCount,
+        List<SeriesRangeStat> SeriesStats);
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -607,10 +708,404 @@
         StateHasChanged();
     }
 
+    private readonly record struct SelectionOverlay(double X1, double X2, bool ShowLeftEdge, bool ShowRightEdge);
+
+    [JSInvokable]
+    public void OnSvgPanBegin(double startRatio)
+    {
+        if (_disposed || !IsZoomedOrPanned)
+        {
+            return;
+        }
+
+        _isPanningChart = true;
+        _panOrigStart = ViewStart;
+        _panOrigEnd = ViewEnd;
+        _panAnchorRatio = Math.Clamp(startRatio, 0.0, 1.0);
+        _frozenSeries ??= AllSeries;
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public async Task OnSvgPanMove(double currentRatio)
+    {
+        if (_disposed || !_isPanningChart)
+        {
+            return;
+        }
+
+        var span = Math.Max(0.05, _panOrigEnd - _panOrigStart);
+        var deltaRatio = Math.Clamp(currentRatio, 0.0, 1.0) - _panAnchorRatio;
+        var nextStart = Math.Clamp(_panOrigStart - deltaRatio * span, 0.0, Math.Max(0.0, 1.0 - span));
+        var nextEnd = Math.Clamp(nextStart + span, nextStart + 0.05, 1.0);
+        await OnViewRangeChanged.InvokeAsync((nextStart, nextEnd));
+    }
+
+    [JSInvokable]
+    public async Task OnSvgPanEnd(double currentRatio)
+    {
+        if (_disposed || !_isPanningChart)
+        {
+            return;
+        }
+
+        await OnSvgPanMove(currentRatio);
+        _isPanningChart = false;
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public void OnSvgSelectDragBegin(string mode, double startRatio)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var slices = BuildVisibleSlices();
+        var primary = slices.FirstOrDefault();
+        if (primary is null || primary.Samples.Count < 2)
+        {
+            return;
+        }
+
+        _dragAnchorTs = RatioToTimestamp(primary.Samples, startRatio);
+        if (mode == "create")
+        {
+            _dragOrigStartTs = _dragAnchorTs;
+            _dragOrigEndTs = _dragAnchorTs;
+            _selStartTs = _dragAnchorTs;
+            _selEndTs = _dragAnchorTs;
+        }
+        else if (_selStartTs.HasValue && _selEndTs.HasValue)
+        {
+            _dragOrigStartTs = Math.Min(_selStartTs.Value, _selEndTs.Value);
+            _dragOrigEndTs = Math.Max(_selStartTs.Value, _selEndTs.Value);
+        }
+        else
+        {
+            return;
+        }
+
+        _isSelectingRange = true;
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public void OnSvgSelectDrag(string mode, double startRatio, double currentRatio, bool isDragging)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var slices = BuildVisibleSlices();
+        var primary = slices.FirstOrDefault();
+        if (primary is null || primary.Samples.Count < 2)
+        {
+            return;
+        }
+
+        var currentTs = RatioToTimestamp(primary.Samples, currentRatio);
+        var fullMinTs = (double)primary.FullSamples[0].TimestampMs;
+        var fullMaxTs = (double)primary.FullSamples[^1].TimestampMs;
+
+        switch (mode)
+        {
+            case "create":
+                _selStartTs = Math.Min(_dragAnchorTs, currentTs);
+                _selEndTs = Math.Max(_dragAnchorTs, currentTs);
+                break;
+
+            case "resize-left":
+                _selStartTs = Math.Min(currentTs, _dragOrigEndTs);
+                _selEndTs = Math.Max(currentTs, _dragOrigEndTs);
+                break;
+
+            case "resize-right":
+                _selStartTs = Math.Min(_dragOrigStartTs, currentTs);
+                _selEndTs = Math.Max(_dragOrigStartTs, currentTs);
+                break;
+
+            case "move":
+                var span = Math.Max(0, _dragOrigEndTs - _dragOrigStartTs);
+                var delta = currentTs - _dragAnchorTs;
+                var nextStart = Math.Clamp(_dragOrigStartTs + delta, fullMinTs, Math.Max(fullMinTs, fullMaxTs - span));
+                _selStartTs = nextStart;
+                _selEndTs = nextStart + span;
+                break;
+        }
+
+        _isSelectingRange = isDragging;
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public void OnSvgSelectClear()
+    {
+        if (_disposed || (!HasRangeSelection && !_isSelectingRange))
+        {
+            return;
+        }
+
+        ClearSelection();
+        StateHasChanged();
+    }
+
+    private void ClearSelection()
+    {
+        _selStartTs = null;
+        _selEndTs = null;
+        _isSelectingRange = false;
+    }
+
+    private async Task ZoomToSelectionAsync()
+    {
+        if (_selStartTs is not double t1 || _selEndTs is not double t2)
+        {
+            return;
+        }
+
+        var slices = BuildVisibleSlices();
+        var primary = slices.FirstOrDefault();
+        if (primary is null || primary.FullSamples.Count < 2)
+        {
+            return;
+        }
+
+        var r1 = TimestampToRatio(primary.FullSamples, Math.Min(t1, t2));
+        var r2 = TimestampToRatio(primary.FullSamples, Math.Max(t1, t2));
+        var nextStart = Math.Clamp(r1, 0.0, 0.95);
+        var nextEnd = Math.Clamp(r2, nextStart + 0.05, 1.0);
+
+        _frozenSeries ??= AllSeries;
+        await OnViewRangeChanged.InvokeAsync((nextStart, nextEnd));
+    }
+
     private Task ResetRangeAsync()
     {
         _frozenSeries = null;
         return OnViewRangeChanged.InvokeAsync((0.0, 1.0));
+    }
+
+    private SelectionOverlay? ComputeSelectionOverlay(List<SeriesSlice> slicedList)
+    {
+        if (_selStartTs is not double t1 || _selEndTs is not double t2)
+        {
+            return null;
+        }
+
+        var primary = slicedList.FirstOrDefault();
+        if (primary is null || primary.Samples.Count < 2)
+        {
+            return null;
+        }
+
+        var minTs = Math.Min(t1, t2);
+        var maxTs = Math.Max(t1, t2);
+        var viewFirstTs = (double)primary.Samples[0].TimestampMs;
+        var viewLastTs = (double)primary.Samples[^1].TimestampMs;
+
+        // 选区完全滚出当前视窗外时不在画布上绘制遮罩（统计卡片仍保留，便于随时点击「放大到选区」找回或继续看历史）。
+        if (maxTs < viewFirstTs || minTs > viewLastTs)
+        {
+            return null;
+        }
+
+        var r1 = TimestampToRatio(primary.Samples, minTs);
+        var r2 = TimestampToRatio(primary.Samples, maxTs);
+        var showLeft = r1 >= -0.001 && r1 <= 1.001;
+        var showRight = r2 >= -0.001 && r2 <= 1.001;
+        var x1 = PlotLeft + Math.Clamp(r1, 0.0, 1.0) * PlotWidth;
+        var x2 = PlotLeft + Math.Clamp(r2, 0.0, 1.0) * PlotWidth;
+        return new SelectionOverlay(x1, x2, showLeft, showRight);
+    }
+
+    private (double Start, double End)? ComputeMinimapSelection(List<SeriesSlice> slicedList)
+    {
+        if (_selStartTs is not double t1 || _selEndTs is not double t2)
+        {
+            return null;
+        }
+
+        var primary = slicedList.FirstOrDefault();
+        if (primary is null || primary.FullSamples.Count < 2)
+        {
+            return null;
+        }
+
+        var minTs = Math.Min(t1, t2);
+        var maxTs = Math.Max(t1, t2);
+        var fullFirstTs = (double)primary.FullSamples[0].TimestampMs;
+        var fullLastTs = (double)primary.FullSamples[^1].TimestampMs;
+        if (maxTs < fullFirstTs || minTs > fullLastTs)
+        {
+            return null;
+        }
+
+        var r1 = Math.Clamp(TimestampToRatio(primary.FullSamples, minTs), 0.0, 1.0);
+        var r2 = Math.Clamp(TimestampToRatio(primary.FullSamples, maxTs), r1, 1.0);
+        return (r1, r2);
+    }
+
+    private static double RatioToTimestamp(IReadOnlyList<NumericSample> samples, double ratio)
+    {
+        var n = samples.Count;
+        var clamped = Math.Clamp(ratio, 0.0, 1.0);
+        var pos = clamped * (n - 1);
+        var i0 = Math.Clamp((int)Math.Floor(pos), 0, n - 1);
+        var i1 = Math.Min(i0 + 1, n - 1);
+        var frac = pos - i0;
+        return samples[i0].TimestampMs + frac * (samples[i1].TimestampMs - samples[i0].TimestampMs);
+    }
+
+    private static double TimestampToRatio(IReadOnlyList<NumericSample> samples, double tsMs)
+    {
+        var n = samples.Count;
+        if (n < 2)
+        {
+            return 0.0;
+        }
+
+        if (tsMs <= samples[0].TimestampMs)
+        {
+            return tsMs < samples[0].TimestampMs ? -0.1 : 0.0;
+        }
+
+        if (tsMs >= samples[n - 1].TimestampMs)
+        {
+            return tsMs > samples[n - 1].TimestampMs ? 1.1 : 1.0;
+        }
+
+        // 二分查找 tsMs 所落区间，再按时间戳线性插值回采样索引位置。
+        var lo = 0;
+        var hi = n - 1;
+        while (lo + 1 < hi)
+        {
+            var mid = lo + ((hi - lo) >> 1);
+            if (samples[mid].TimestampMs <= tsMs)
+            {
+                lo = mid;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        var span = samples[hi].TimestampMs - samples[lo].TimestampMs;
+        var frac = span > 0 ? (tsMs - samples[lo].TimestampMs) / span : 0.0;
+        return (lo + Math.Clamp(frac, 0.0, 1.0)) / (n - 1);
+    }
+
+    private RangeStatsSnapshot? ComputeRangeStats(List<SeriesSlice> slicedList)
+    {
+        if (_selStartTs is not double t1 || _selEndTs is not double t2 || slicedList.Count == 0)
+        {
+            return null;
+        }
+
+        var selMinTs = Math.Min(t1, t2);
+        var selMaxTs = Math.Max(t1, t2);
+        if (selMaxTs <= selMinTs)
+        {
+            return null;
+        }
+
+        var stats = new List<SeriesRangeStat>(slicedList.Count);
+        long? actualMinTs = null;
+        long? actualMaxTs = null;
+        var primaryCount = 0;
+
+        foreach (var slice in slicedList)
+        {
+            // 按真实时间戳从全量缓冲中统计，因此即使窗口继续右移或缩放，选中区域的统计数据也完全不变。
+            var source = slice.FullSamples;
+            if (source.Count < 2)
+            {
+                continue;
+            }
+
+            var minVal = double.PositiveInfinity;
+            var maxVal = double.NegativeInfinity;
+            var sum = 0.0;
+            var segCount = 0;
+            long firstTs = 0;
+            long lastTs = 0;
+
+            for (var idx = 0; idx < source.Count; idx++)
+            {
+                var sample = source[idx];
+                if (sample.TimestampMs < selMinTs)
+                {
+                    continue;
+                }
+
+                if (sample.TimestampMs > selMaxTs)
+                {
+                    break;
+                }
+
+                if (segCount == 0)
+                {
+                    firstTs = sample.TimestampMs;
+                }
+
+                lastTs = sample.TimestampMs;
+                if (sample.Value < minVal) minVal = sample.Value;
+                if (sample.Value > maxVal) maxVal = sample.Value;
+                sum += sample.Value;
+                segCount++;
+            }
+
+            if (segCount <= 0)
+            {
+                continue;
+            }
+
+            if (stats.Count == 0)
+            {
+                primaryCount = segCount;
+                actualMinTs = firstTs;
+                actualMaxTs = lastTs;
+            }
+
+            stats.Add(new SeriesRangeStat(
+                Key: slice.Key,
+                Color: slice.Color,
+                Unit: slice.Unit,
+                SampleCount: segCount,
+                Min: minVal,
+                Max: maxVal,
+                Avg: sum / segCount,
+                PeakToPeak: maxVal - minVal));
+        }
+
+        if (stats.Count == 0 || !actualMinTs.HasValue || !actualMaxTs.HasValue)
+        {
+            return null;
+        }
+
+        var durationMs = Math.Max(0, actualMaxTs.Value - actualMinTs.Value);
+        var startText = DateTimeOffset.FromUnixTimeMilliseconds(actualMinTs.Value).ToLocalTime().ToString("HH:mm:ss.fff");
+        var endText = DateTimeOffset.FromUnixTimeMilliseconds(actualMaxTs.Value).ToLocalTime().ToString("HH:mm:ss.fff");
+        return new RangeStatsSnapshot(durationMs, startText, endText, primaryCount, stats);
+    }
+
+    private static string FormatElapsedMs(long ms)
+    {
+        if (ms < 1000)
+        {
+            return $"{ms} ms";
+        }
+
+        if (ms < 60_000)
+        {
+            return $"{ms / 1000.0:0.###} s";
+        }
+
+        var ts = TimeSpan.FromMilliseconds(ms);
+        return $"{(int)ts.TotalMinutes}m {ts.Seconds}.{ts.Milliseconds:D3}s";
     }
 
     private IReadOnlyList<NumericSeriesSnapshot> Suggestions

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Shell;
 using LinkStudio.Core;
 using LinkStudio.Core.Services;
 using LinkStudio.Core.Services.Interfaces;
@@ -30,6 +31,7 @@ public partial class MainWindow : Window
     private readonly WorkspaceStateService _workspaceState;
     private readonly ImageSource _idleIcon;
     private readonly ImageSource _connectedIcon;
+    private readonly ImageSource _connectedOverlayIcon;
     private bool _lastIconConnected;
 
     public MainWindow()
@@ -70,7 +72,9 @@ public partial class MainWindow : Window
         InitializeComponent();
         _idleIcon = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/linkstudio.ico", UriKind.Absolute));
         _connectedIcon = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/linkstudio-connected.ico", UriKind.Absolute));
+        _connectedOverlayIcon = CreateConnectedOverlayIcon();
         Icon = _idleIcon;
+        TaskbarItemInfo = new TaskbarItemInfo();
 
         Title = $"{LinkStudioMetadata.AppName} {LinkStudioMetadata.DisplayVersion}";
         VersionText.Text = LinkStudioMetadata.DisplayVersion;
@@ -127,6 +131,30 @@ public partial class MainWindow : Window
 
         _lastIconConnected = connected;
         Icon = connected ? _connectedIcon : _idleIcon;
+        if (TaskbarItemInfo is not null)
+        {
+            // Windows 11 任务栏经常缓存 exe 主图标而忽略运行时 Window.Icon 切换，
+            // 通过标准 TaskbarItemInfo.Overlay (ITaskbarList3::SetOverlayIcon) 可稳定显示/隐藏连接绿灯。
+            TaskbarItemInfo.Overlay = connected ? _connectedOverlayIcon : null;
+            TaskbarItemInfo.Description = connected ? "LinkStudio（已连接）" : "LinkStudio";
+        }
+    }
+
+    private static ImageSource CreateConnectedOverlayIcon()
+    {
+        var group = new DrawingGroup();
+        // 透明 16x16 画布占位，确保绿灯居中偏右下、尺寸清晰。
+        group.Children.Add(new GeometryDrawing(Brushes.Transparent, null, new RectangleGeometry(new Rect(0, 0, 16, 16))));
+        var outerPen = new Pen(Brushes.White, 2.0);
+        outerPen.Freeze();
+        var greenBrush = new SolidColorBrush(Color.FromRgb(0x22, 0xC5, 0x5E));
+        greenBrush.Freeze();
+        group.Children.Add(new GeometryDrawing(greenBrush, outerPen, new EllipseGeometry(new Point(8, 8), 6.2, 6.2)));
+        group.Freeze();
+
+        var drawingImage = new DrawingImage(group);
+        drawingImage.Freeze();
+        return drawingImage;
     }
 
     private async void HandleWindowLoaded(object sender, RoutedEventArgs e)

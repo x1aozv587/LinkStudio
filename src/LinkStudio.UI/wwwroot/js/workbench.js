@@ -694,8 +694,84 @@ export function attachWaveHoverTracker(svg, dotNetRef) {
         return null;
     }
 
+    const PLOT_LEFT = 58;
+    const PLOT_RIGHT = 864;
+    const PLOT_WIDTH = PLOT_RIGHT - PLOT_LEFT;
+    const EDGE_HIT_PX = 8;
+
     let rafId = 0;
     let pendingPoint = null;
+    let dragMode = null; // "create" | "move" | "resize-left" | "resize-right" | "pan"
+    let dragStartRatio = 0;
+    let dragCurrentRatio = 0;
+    let activePointerId = null;
+
+    const toSvgLocal = (clientX, clientY) => {
+        const ctm = svg.getScreenCTM();
+        if (!ctm) {
+            return null;
+        }
+        const pt = svg.createSVGPoint();
+        pt.x = clientX;
+        pt.y = clientY;
+        return pt.matrixTransform(ctm.inverse());
+    };
+
+    const clampRatio = (svgX) => Math.min(1, Math.max(0, (svgX - PLOT_LEFT) / PLOT_WIDTH));
+
+    const getSelectionEdges = () => {
+        const raw1 = svg.dataset.selX1;
+        const raw2 = svg.dataset.selX2;
+        if (!raw1 || !raw2) {
+            return null;
+        }
+        const x1 = Number(raw1);
+        const x2 = Number(raw2);
+        if (!Number.isFinite(x1) || !Number.isFinite(x2)) {
+            return null;
+        }
+        return { x1: Math.min(x1, x2), x2: Math.max(x1, x2) };
+    };
+
+    const hitTestSelection = (localX) => {
+        const edges = getSelectionEdges();
+        if (!edges) {
+            return null;
+        }
+        const distL = Math.abs(localX - edges.x1);
+        const distR = Math.abs(localX - edges.x2);
+        if (distL <= EDGE_HIT_PX && distL <= distR) {
+            return "resize-left";
+        }
+        if (distR <= EDGE_HIT_PX) {
+            return "resize-right";
+        }
+        if (localX > edges.x1 + EDGE_HIT_PX && localX < edges.x2 - EDGE_HIT_PX) {
+            return "move";
+        }
+        return null;
+    };
+
+    const updateHoverCursor = (local) => {
+        if (dragMode) {
+            svg.style.cursor = (dragMode === "move" || dragMode === "pan") ? "grabbing" : "col-resize";
+            return;
+        }
+        if (!local || local.x < 50 || local.x > 872 || local.y < 8 || local.y > 258) {
+            svg.style.cursor = "";
+            return;
+        }
+        const hit = hitTestSelection(local.x);
+        if (hit === "resize-left" || hit === "resize-right") {
+            svg.style.cursor = "col-resize";
+        } else if (hit === "move") {
+            svg.style.cursor = "grab";
+        } else if (svg.dataset.canPan === "1") {
+            svg.style.cursor = "grab";
+        } else {
+            svg.style.cursor = "";
+        }
+    };
 
     const flush = () => {
         rafId = 0;
@@ -704,58 +780,155 @@ export function attachWaveHoverTracker(svg, dotNetRef) {
         }
         const pt = pendingPoint;
         pendingPoint = null;
-        if (pt.leave) {
+        if (pt.panDrag) {
+            dotNetRef.invokeMethodAsync("OnSvgPanMove", pt.endRatio);
+        } else if (pt.selectDrag) {
+            dotNetRef.invokeMethodAsync("OnSvgSelectDrag", pt.mode, pt.startRatio, pt.endRatio, true);
+        } else if (pt.leave) {
             dotNetRef.invokeMethodAsync("OnSvgHoverLeave");
         } else {
             dotNetRef.invokeMethodAsync("OnSvgHoverMove", pt.x, pt.y);
         }
     };
 
-    const onPointerMove = (e) => {
-        const ctm = svg.getScreenCTM();
-        if (!ctm) {
+    const onPointerDown = (e) => {
+        if (e.button !== 0) {
+            return;
+        }
+        const local = toSvgLocal(e.clientX, e.clientY);
+        if (!local || local.x < 50 || local.x > 872 || local.y < 8 || local.y > 258) {
             return;
         }
 
-        // 用 SVG 逆矩阵把屏幕像素精确映射到 viewBox 坐标，任意窗口缩放比例下都零误差。
-        const pt = svg.createSVGPoint();
-        pt.x = e.clientX;
-        pt.y = e.clientY;
-        const local = pt.matrixTransform(ctm.inverse());
-        pendingPoint = { leave: false, x: local.x, y: local.y };
+        let mode = null;
+        if (e.shiftKey) {
+            mode = "create";
+        } else {
+            mode = hitTestSelection(local.x);
+            if (!mode && svg.dataset.canPan === "1") {
+                mode = "pan";
+            }
+        }
+
+        if (!mode) {
+            return;
+        }
+
+        e.preventDefault();
+        dragMode = mode;
+        activePointerId = e.pointerId;
+        dragStartRatio = clampRatio(local.x);
+        dragCurrentRatio = dragStartRatio;
+        updateHoverCursor(local);
+        try {
+            svg.setPointerCapture(e.pointerId);
+        } catch {
+            // 忽略不支持指针捕获的场景。
+        }
+        if (dragMode === "pan") {
+            dotNetRef.invokeMethodAsync("OnSvgPanBegin", dragStartRatio);
+        } else {
+            dotNetRef.invokeMethodAsync("OnSvgSelectDragBegin", dragMode, dragStartRatio);
+        }
+    };
+
+    const onPointerMove = (e) => {
+        const local = toSvgLocal(e.clientX, e.clientY);
+        if (!local) {
+            return;
+        }
+
+        updateHoverCursor(local);
+
+        if (dragMode === "pan") {
+            e.preventDefault();
+            dragCurrentRatio = clampRatio(local.x);
+            pendingPoint = { panDrag: true, endRatio: dragCurrentRatio };
+        } else if (dragMode) {
+            e.preventDefault();
+            dragCurrentRatio = clampRatio(local.x);
+            pendingPoint = { selectDrag: true, mode: dragMode, startRatio: dragStartRatio, endRatio: dragCurrentRatio };
+        } else {
+            pendingPoint = { leave: false, x: local.x, y: local.y };
+        }
+
         if (!rafId) {
             rafId = requestAnimationFrame(flush);
         }
     };
 
+    const finishSelection = (e) => {
+        if (!dragMode) {
+            return;
+        }
+        const finishedMode = dragMode;
+        dragMode = null;
+        if (activePointerId !== null) {
+            try {
+                svg.releasePointerCapture(activePointerId);
+            } catch {
+                // 忽略释放捕获异常。
+            }
+            activePointerId = null;
+        }
+        if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+            pendingPoint = null;
+        }
+
+        const local = toSvgLocal(e.clientX, e.clientY);
+        if (local) {
+            dragCurrentRatio = clampRatio(local.x);
+        }
+        updateHoverCursor(local);
+
+        if (finishedMode === "pan") {
+            dotNetRef.invokeMethodAsync("OnSvgPanEnd", dragCurrentRatio);
+        } else if (finishedMode === "create" && Math.abs(dragCurrentRatio - dragStartRatio) < 0.004) {
+            dotNetRef.invokeMethodAsync("OnSvgSelectClear");
+        } else {
+            dotNetRef.invokeMethodAsync("OnSvgSelectDrag", finishedMode, dragStartRatio, dragCurrentRatio, false);
+        }
+    };
+
     const onPointerLeave = () => {
+        if (dragMode) {
+            return;
+        }
+        svg.style.cursor = "";
         pendingPoint = { leave: true };
         if (!rafId) {
             rafId = requestAnimationFrame(flush);
         }
     };
 
+    const onKeyDown = (e) => {
+        if (e.key === "Escape") {
+            dotNetRef.invokeMethodAsync("OnSvgSelectClear");
+        }
+    };
+
     const onWheel = (e) => {
-        const ctm = svg.getScreenCTM();
-        if (!ctm) {
+        const local = toSvgLocal(e.clientX, e.clientY);
+        if (!local) {
             return;
         }
-
-        const pt = svg.createSVGPoint();
-        pt.x = e.clientX;
-        pt.y = e.clientY;
-        const local = pt.matrixTransform(ctm.inverse());
         // 仅在绘图区范围内拦截滚轮用于波形缩放，避免影响其他区域滚动。
         if (local.x >= 50 && local.x <= 872 && local.y >= 8 && local.y <= 258) {
             e.preventDefault();
-            const ratio = Math.min(1, Math.max(0, (local.x - 58) / (864 - 58)));
+            const ratio = clampRatio(local.x);
             dotNetRef.invokeMethodAsync("OnSvgWheelZoom", ratio, e.deltaY);
         }
     };
 
+    svg.addEventListener("pointerdown", onPointerDown);
     svg.addEventListener("pointermove", onPointerMove);
+    svg.addEventListener("pointerup", finishSelection);
+    svg.addEventListener("pointercancel", finishSelection);
     svg.addEventListener("pointerleave", onPointerLeave);
     svg.addEventListener("wheel", onWheel, { passive: false });
+    window.addEventListener("keydown", onKeyDown);
 
     return {
         dispose() {
@@ -763,9 +936,14 @@ export function attachWaveHoverTracker(svg, dotNetRef) {
                 cancelAnimationFrame(rafId);
                 rafId = 0;
             }
+            svg.style.cursor = "";
+            svg.removeEventListener("pointerdown", onPointerDown);
             svg.removeEventListener("pointermove", onPointerMove);
+            svg.removeEventListener("pointerup", finishSelection);
+            svg.removeEventListener("pointercancel", finishSelection);
             svg.removeEventListener("pointerleave", onPointerLeave);
             svg.removeEventListener("wheel", onWheel);
+            window.removeEventListener("keydown", onKeyDown);
         }
     };
 }

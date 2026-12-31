@@ -681,7 +681,6 @@
     private IJSObjectReference? _jsModule;
     private string? _copyToast;
     private CancellationTokenSource? _toastCts;
-    private PeriodicTimer? _clockTimer;
     private CancellationTokenSource? _clockCts;
     private bool _disposed;
 
@@ -758,15 +757,18 @@
     private void StartClockLoop()
     {
         _clockCts = new CancellationTokenSource();
-        _clockTimer = new PeriodicTimer(TimeSpan.FromSeconds(1));
         var ct = _clockCts.Token;
 
         _ = Task.Run(async () =>
         {
             try
             {
-                while (await _clockTimer.WaitForNextTickAsync(ct))
+                while (!ct.IsCancellationRequested)
                 {
+                    // 对齐到系统整秒后约 15ms 刷新，保证与 Windows 任务栏时钟同步跳秒。
+                    var msUntilNextSec = Math.Clamp(1015 - DateTimeOffset.Now.Millisecond, 50, 1050);
+                    await Task.Delay(msUntilNextSec, ct);
+
                     if (!_disposed && IsVisible && _activeTab == "time")
                     {
                         _now = DateTimeOffset.Now;
@@ -1277,7 +1279,6 @@
         _disposed = true;
         _clockCts?.Cancel();
         _clockCts?.Dispose();
-        _clockTimer?.Dispose();
         _toastCts?.Cancel();
         _toastCts?.Dispose();
 
