@@ -1,0 +1,2033 @@
+@using System.Text
+@using LinkStudio.Core.Ble
+@using LinkStudio.Core.Helper
+@using LinkStudio.Core.Models
+@using LinkStudio.UI.Services
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.JSInterop
+@implements IAsyncDisposable
+
+<div class="ls-ble-shell">
+    <!-- 顶部状态条：未连接显示本机适配器状态，已连接显示设备信息 / MTU / 刷新 / 断开 + 独立窗口切换 -->
+    <header class="ls-ble-topbar">
+        <div class="ls-ble-topbar-left">
+            @{
+                var adapter = Hub.AdapterInfo;
+                var connected = Hub.ConnectedDevice;
+                var connState = Hub.ConnectionState;
+            }
+            @if (connected is not null)
+            {
+                <span class="ls-ble-status-badge is-ready">
+                    <span class="ls-ble-dot"></span>
+                    已连接
+                </span>
+                <strong class="ls-ble-dev-title" title="@connected.Name">@connected.Name</strong>
+                <button type="button"
+                        class="ls-ble-chip ls-mono"
+                        title="点击复制 MAC 地址"
+                        @onclick="() => CopyTextAsync(connected.AddressText, CopyLabelMac)">
+                    @connected.AddressText
+                </button>
+                <span class="ls-ble-chip ls-mono" title="当前协商 ATT MTU 与单包最大写入字节数">
+                    MTU @connected.Mtu · 单包 @connected.MaxWritePayloadLength B
+                </span>
+                @if (connected.IsPaired)
+                {
+                    <span class="ls-ble-chip">已配对</span>
+                }
+            }
+            else
+            {
+                var statusCss = adapter.Status switch
+                {
+                    BleAdapterStatus.Ready => "is-ready",
+                    BleAdapterStatus.PoweredOff => "is-warn",
+                    BleAdapterStatus.Unknown => string.Empty,
+                    _ => "is-error"
+                };
+                <span class="ls-ble-status-badge @statusCss">
+                    <span class="ls-ble-dot"></span>
+                    @GetAdapterShortLabel(adapter.Status)
+                </span>
+                <span class="ls-ble-adapter-desc" title="@adapter.Message">@adapter.Message</span>
+                <button type="button"
+                        class="ls-btn-subtle"
+                        disabled="@_isLifecycleBusy"
+                        @onclick="RefreshAdapterAsync">
+                    重新检测
+                </button>
+            }
+        </div>
+
+        <div class="ls-ble-topbar-right">
+            @if (!string.IsNullOrEmpty(_copyToast))
+            {
+                <span class="ls-ble-toast ls-mono">@_copyToast</span>
+            }
+
+            @if (connected is not null)
+            {
+                <button type="button"
+                        class="ls-btn-subtle"
+                        disabled="@_isLifecycleBusy"
+                        title="强制无缓存重新发现全部 GATT 服务与特征"
+                        @onclick="RefreshGattAsync">
+                    刷新 GATT
+                </button>
+                <button type="button"
+                        class="ls-btn-subtle is-danger"
+                        disabled="@(connState == BleConnectionState.Disconnecting)"
+                        @onclick="DisconnectAsync">
+                    @(connState == BleConnectionState.Disconnecting ? "断开中…" : "断开连接")
+                </button>
+            }
+            else if (connState == BleConnectionState.Connecting)
+            {
+                <span class="ls-ble-connecting-pill">正在建立连接并发现 GATT…</span>
+            }
+
+            @if (!IsDetachedWindow && BleWindows.IsSupported)
+            {
+                <button type="button"
+                        class="ls-btn-subtle"
+                        title="弹出到独立窗口（下次点击左侧栏「蓝牙」也会记住自动弹出）"
+                        @onclick="RequestPopOutAsync">
+                    独立窗口 ↗
+                </button>
+            }
+            else if (IsDetachedWindow)
+            {
+                <button type="button"
+                        class="ls-btn-subtle"
+                        title="贴回主窗口内嵌展示（保持当前蓝牙连接不断开）"
+                        @onclick="() => BleWindows.DockToMain()">
+                    ↙ 回到主窗
+                </button>
+            }
+        </div>
+    </header>
+
+    @if (!Hub.AdapterInfo.IsReady && Hub.AdapterInfo.Status != BleAdapterStatus.Unknown)
+    {
+        <div class="ls-ble-banner @(Hub.AdapterInfo.Status == BleAdapterStatus.PoweredOff ? "is-warn" : "is-error")">
+            <span>@Hub.AdapterInfo.Message</span>
+            <button type="button" class="ls-btn-subtle" @onclick="RefreshAdapterAsync">重新检测</button>
+        </div>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(Hub.LastError))
+    {
+        <div class="ls-ble-banner is-error">
+            <span>@Hub.LastError</span>
+            <button type="button" class="ls-icon-btn" aria-label="关闭提示" @onclick="() => Hub.ClearError()">×</button>
+        </div>
+    }
+
+    <!-- 主体两栏工作区：左（扫描列表 / GATT 特征树），右（收发日志流 + Wireshark 明细 + 发送栏） -->
+    <div class="ls-ble-workspace">
+        <!-- 左侧栏：常驻 nRF Connect 风格会话 Tab（第 1 个常驻「扫描」，已连设备以 名称(上)+MAC(下) 追加在右侧，天然兼容未来广播与多连接） -->
+        <aside class="ls-ble-left-pane">
+            @{
+                var activeConn = Hub.ConnectedDevice;
+                var showingScan = activeConn is null || _showScanWhileConnected;
+            }
+            <div class="ls-ble-session-tabs" role="tablist" aria-label="BLE 会话视图切换">
+                <button type="button"
+                        role="tab"
+                        aria-selected="@showingScan"
+                        class="ls-ble-session-tab @(showingScan ? "is-active" : string.Empty)"
+                        @onclick="() => _showScanWhileConnected = true">
+                    <span class="ls-ble-st-title">扫描</span>
+                    <span class="ls-ble-st-sub">@(Hub.IsScanning ? "扫描中…" : "周边设备")</span>
+                </button>
+
+                @if (activeConn is not null)
+                {
+                    <div class="ls-ble-session-tab is-device @(!showingScan ? "is-active" : string.Empty)"
+                         role="tab"
+                         aria-selected="@(!showingScan)"
+                         title="@activeConn.Name（@activeConn.AddressText）"
+                         @onclick="() => _showScanWhileConnected = false">
+                        <div class="ls-ble-st-body">
+                            <span class="ls-ble-st-title">
+                                <span class="ls-ble-st-dot" aria-hidden="true"></span>
+                                <span class="ls-ble-st-name">@activeConn.Name</span>
+                            </span>
+                            <span class="ls-ble-st-sub ls-mono">@activeConn.AddressText</span>
+                        </div>
+                        <button type="button"
+                                class="ls-ble-st-close"
+                                title="断开 @activeConn.Name"
+                                disabled="@_isLifecycleBusy"
+                                @onclick:stopPropagation="true"
+                                @onclick="DisconnectAsync">
+                            ×
+                        </button>
+                    </div>
+                }
+            </div>
+
+            @if (showingScan)
+            {
+                var allDevices = Hub.GetScannedDevicesSnapshot();
+                var allFiltered = BuildAllTabDevices(allDevices);
+                var favRows = BuildFavoriteTabDevices(allDevices);
+                var canScan = Hub.AdapterInfo.IsReady && Hub.ConnectionState is not (BleConnectionState.Connecting or BleConnectionState.Disconnecting);
+
+                <div class="ls-ble-pane-header">
+                    <div class="ls-ble-pane-title-group">
+                        <h3>周边 BLE 设备</h3>
+                        <span class="ls-ble-count-pill ls-mono">@allFiltered.Count / @allDevices.Count</span>
+                    </div>
+                    <div class="ls-ble-pane-actions">
+                        <button type="button"
+                                class="ls-btn-subtle"
+                                disabled="@(!canScan)"
+                                title="清空旧列表并立刻重新扫描当前周边设备（扫描中超过 15 秒无新广播的离线设备也会自动移除）"
+                                @onclick="RefreshScanListAsync">
+                            刷新
+                        </button>
+                        <button type="button"
+                                class="ls-btn-subtle @(Hub.IsScanning ? "is-danger" : "is-accent")"
+                                disabled="@(!canScan && !Hub.IsScanning)"
+                                @onclick="ToggleScanAsync">
+                            @(Hub.IsScanning ? "停止扫描" : "开始扫描")
+                        </button>
+                    </div>
+                </div>
+
+                <div class="ls-ble-filter-bar">
+                    <input type="text"
+                           class="ls-input ls-ble-search-input"
+                           placeholder="筛选设备名称或 MAC…"
+                           value="@_scanFilterText"
+                           @oninput="e => _scanFilterText = e.Value?.ToString() ?? string.Empty" />
+
+                    <div class="ls-ble-filter-row">
+                        <select class="ls-input ls-ble-select"
+                                title="最小信号强度过滤"
+                                value="@_minRssi"
+                                @onchange="OnMinRssiChanged">
+                            <option value="-120">全部信号</option>
+                            <option value="-90">≥ -90 dBm</option>
+                            <option value="-80">≥ -80 dBm</option>
+                            <option value="-70">≥ -70 dBm</option>
+                            <option value="-60">≥ -60 dBm</option>
+                        </select>
+
+                        <button type="button"
+                                class="ls-pill-toggle @(_hideUnnamed ? "is-active" : string.Empty)"
+                                title="隐藏没有广播设备名的匿名设备"
+                                @onclick="() => _hideUnnamed = !_hideUnnamed">
+                            隐藏无名
+                        </button>
+
+                        <button type="button"
+                                class="ls-pill-toggle @(_autoSortByRssi ? "is-active" : string.Empty)"
+                                title="@(_autoSortByRssi ? "已开启：列表随信号强度实时重排（点击关闭以固定位置）" : "已关闭：列表位置固定不随信号跳动（点击开启实时按信号排序）")"
+                                @onclick="() => ToggleAutoSortByRssi(allDevices)">
+                            自动刷新
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 极简 全部设备 | 收藏设备 Tab 栏（两侧均支持置顶与固定位置） -->
+                <div class="ls-ble-scan-tabs" role="tablist" aria-label="设备列表分组">
+                    <button type="button"
+                            role="tab"
+                            aria-selected="@(_scanTab == ScanTabAll)"
+                            class="ls-ble-scan-tab @(_scanTab == ScanTabAll ? "is-active" : string.Empty)"
+                            @onclick="() => _scanTab = ScanTabAll">
+                        <span>全部设备</span>
+                        <span class="ls-ble-tab-count ls-mono">@allFiltered.Count</span>
+                    </button>
+                    <span class="ls-ble-scan-tab-sep" aria-hidden="true">|</span>
+                    <button type="button"
+                            role="tab"
+                            aria-selected="@(_scanTab == ScanTabFavorites)"
+                            class="ls-ble-scan-tab @(_scanTab == ScanTabFavorites ? "is-active" : string.Empty)"
+                            @onclick="() => _scanTab = ScanTabFavorites">
+                        <span>收藏设备</span>
+                        <span class="ls-ble-tab-count ls-mono">@Settings.Ble.Favorites.Count</span>
+                    </button>
+                </div>
+
+                <div class="ls-ble-scroll-area">
+                    @if (!Hub.AdapterInfo.IsReady && Hub.AdapterInfo.Status != BleAdapterStatus.Unknown)
+                    {
+                        <div class="ls-ble-empty-state">
+                            <div class="ls-ble-empty-title">本机蓝牙当前不可用</div>
+                            <div class="ls-ble-empty-sub">@Hub.AdapterInfo.Message</div>
+                        </div>
+                    }
+                    else if (_scanTab == ScanTabAll)
+                    {
+                        if (allFiltered.Count == 0)
+                        {
+                            <div class="ls-ble-empty-state">
+                                <div class="ls-ble-empty-title">@(Hub.IsScanning ? "正在监听周边 BLE 广播…" : "尚未扫描到符合条件的设备")</div>
+                                <div class="ls-ble-empty-sub">
+                                    @(allDevices.Count > 0
+                                        ? "当前筛选条件隐藏了部分设备，可尝试取消「隐藏无名」或放宽信号阈值。"
+                                        : "点击右上角「开始扫描」搜索周边低功耗蓝牙设备；扫描中列表顺序保持稳定不乱跳。")
+                                </div>
+                            </div>
+                        }
+                        else
+                        {
+                            @foreach (var dev in allFiltered)
+                            {
+                                var addr = dev.Address;
+                                var addrText = dev.AddressText;
+                                var devName = dev.DisplayName;
+                                var devAddrType = dev.AddressType;
+                                var isFav = Settings.Ble.IsFavorite(addrText, dev.HasName ? dev.Name : null);
+                                var isPinned = Settings.Ble.IsPinnedInAll(addrText);
+                                var bars = GetSignalBars(dev.Rssi);
+                                var isConnectingThis = _connectingAddress == addr && Hub.ConnectionState == BleConnectionState.Connecting;
+
+                                <div class="ls-ble-dev-card @(isPinned ? "is-pinned" : string.Empty)">
+                                    <div class="ls-ble-dev-main">
+                                        <div class="ls-ble-rssi-box" title="信号强度 @dev.Rssi dBm">
+                                            <span class="ls-ble-signal-bars">
+                                                <span class="ls-bar b1 @(bars >= 1 ? "is-on" : string.Empty)"></span>
+                                                <span class="ls-bar b2 @(bars >= 2 ? "is-on" : string.Empty)"></span>
+                                                <span class="ls-bar b3 @(bars >= 3 ? "is-on" : string.Empty)"></span>
+                                                <span class="ls-bar b4 @(bars >= 4 ? "is-on" : string.Empty)"></span>
+                                            </span>
+                                            <span class="ls-ble-rssi-num ls-mono">@dev.Rssi</span>
+                                        </div>
+
+                                        <div class="ls-ble-dev-info">
+                                            <div class="ls-ble-dev-name-row">
+                                                <span class="ls-ble-dev-name @(dev.HasName ? string.Empty : "is-muted")" title="@devName">@devName</span>
+                                                @if (isPinned)
+                                                {
+                                                    <span class="ls-ble-pin-tag">置顶</span>
+                                                }
+                                            </div>
+                                            <div class="ls-ble-dev-meta ls-mono">
+                                                <span>@addrText</span>
+                                                <span class="ls-ble-meta-dot">·</span>
+                                                <span>@dev.PacketCount 包</span>
+                                                @if (!dev.IsConnectable)
+                                                {
+                                                    <span class="ls-ble-tag-muted">仅广播</span>
+                                                }
+                                            </div>
+                                        </div>
+
+                                        @if (dev.IsConnectable)
+                                        {
+                                            <button type="button"
+                                                    class="ls-btn-subtle is-accent ls-ble-connect-btn"
+                                                    disabled="@(Hub.ConnectionState != BleConnectionState.Disconnected)"
+                                                    title="@(Hub.IsConnected ? "当前已连接设备，请先断开后再连接新设备" : "连接该 BLE 设备")"
+                                                    @onclick="() => ConnectDeviceAsync(addr, dev.Name)">
+                                                @(isConnectingThis ? "连接中…" : "连接")
+                                            </button>
+                                        }
+                                    </div>
+
+                                    @{
+                                        var advBrief = BuildCompactAdvSummary(dev);
+                                    }
+                                    @if (!string.IsNullOrEmpty(advBrief))
+                                    {
+                                        <div class="ls-ble-adv-preview ls-mono"
+                                             title="点击打开独立窗口查看完整广播 (LKV)"
+                                             @onclick="() => OpenAdvInspector(addr, devName)">
+                                            @advBrief
+                                        </div>
+                                    }
+
+                                    <div class="ls-ble-dev-foot">
+                                        <div class="ls-ble-dev-foot-left">
+                                            @if (dev.HasAdvDetail)
+                                            {
+                                                <button type="button"
+                                                        class="ls-ble-link-btn"
+                                                        @onclick="() => OpenAdvInspector(addr, devName)">
+                                                    查看广播 ↗
+                                                </button>
+                                            }
+                                        </div>
+                                        <div class="ls-ble-dev-foot-right">
+                                            <button type="button"
+                                                    class="ls-ble-card-icon-btn @(isPinned ? "is-active" : string.Empty)"
+                                                    title="@(isPinned ? "取消置顶" : "置顶到列表最上方")"
+                                                    @onclick="() => TogglePinInAll(addrText)">
+                                                @(isPinned ? "已置顶" : "置顶")
+                                            </button>
+                                            <button type="button"
+                                                    class="ls-ble-card-icon-btn @(isFav ? "is-fav" : string.Empty)"
+                                                    title="@(isFav ? "取消收藏" : (devAddrType == BleAddressType.Random && dev.HasName ? "加入收藏（随机 MAC 设备默认按设备名匹配）" : "加入收藏设备"))"
+                                                    @onclick="() => ToggleFavoriteFromAll(addrText, dev.HasName ? dev.Name : null, devAddrType)">
+                                                @(isFav ? "★ 已收藏" : "☆ 收藏")
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            }
+                        }
+                    }
+                    else
+                    {
+                        if (favRows.Count == 0)
+                        {
+                            <div class="ls-ble-empty-state">
+                                <div class="ls-ble-empty-title">还没有收藏的 BLE 设备</div>
+                                <div class="ls-ble-empty-sub">在「全部设备」中点击任意常用开发板卡片右下角的「☆ 收藏」，下次直接在这里快速找到并连接。</div>
+                            </div>
+                        }
+                        else
+                        {
+                            @foreach (var row in favRows)
+                            {
+                                var fav = row.Config;
+                                var live = row.Live;
+                                var shownAddrText = live?.AddressText ?? fav.Address;
+                                var displayName = live?.HasName == true
+                                    ? live.Name
+                                    : (!string.IsNullOrWhiteSpace(fav.Name) ? fav.Name : "未命名设备");
+                                var isPinned = fav.IsPinned;
+                                var bars = live is not null ? GetSignalBars(live.Rssi) : 0;
+                                var isConnectingThis = live is not null && _connectingAddress == live.Address && Hub.ConnectionState == BleConnectionState.Connecting;
+
+                                <div class="ls-ble-dev-card @(isPinned ? "is-pinned" : string.Empty) @(live is null ? "is-offline" : string.Empty)">
+                                    <div class="ls-ble-dev-main">
+                                        <div class="ls-ble-rssi-box" title="@(live is not null ? $"信号强度 {live.Rssi} dBm" : "当前扫描尚未收到广播")">
+                                            <span class="ls-ble-signal-bars">
+                                                <span class="ls-bar b1 @(bars >= 1 ? "is-on" : string.Empty)"></span>
+                                                <span class="ls-bar b2 @(bars >= 2 ? "is-on" : string.Empty)"></span>
+                                                <span class="ls-bar b3 @(bars >= 3 ? "is-on" : string.Empty)"></span>
+                                                <span class="ls-bar b4 @(bars >= 4 ? "is-on" : string.Empty)"></span>
+                                            </span>
+                                            <span class="ls-ble-rssi-num ls-mono">@(live is not null ? live.Rssi.ToString() : "--")</span>
+                                        </div>
+
+                                        <div class="ls-ble-dev-info">
+                                            <div class="ls-ble-dev-name-row">
+                                                <span class="ls-ble-dev-name" title="@displayName">@displayName</span>
+                                                @if (isPinned)
+                                                {
+                                                    <span class="ls-ble-pin-tag">置顶</span>
+                                                }
+                                                <button type="button"
+                                                        class="ls-ble-match-pill @(fav.MatchByName ? "is-name" : string.Empty)"
+                                                        disabled="@(!fav.MatchByName && string.IsNullOrWhiteSpace(fav.Name))"
+                                                        title="@(fav.MatchByName ? "当前按设备名匹配（适配安卓/iOS 随机 MAC），点击切换为按 MAC 匹配" : "当前按固定 MAC 匹配，点击切换为按设备名匹配（适配随机 MAC 设备）")"
+                                                        @onclick="() => ToggleFavoriteMatchMode(fav)">
+                                                    @(fav.MatchByName ? "按名称" : "按 MAC")
+                                                </button>
+                                            </div>
+                                            <div class="ls-ble-dev-meta ls-mono">
+                                                <span>@shownAddrText</span>
+                                                <span class="ls-ble-meta-dot">·</span>
+                                                @if (live is not null)
+                                                {
+                                                    <span>@live.PacketCount 包</span>
+                                                    @if (!live.IsConnectable)
+                                                    {
+                                                        <span class="ls-ble-tag-muted">仅广播</span>
+                                                    }
+                                                }
+                                                else
+                                                {
+                                                    <span class="ls-ble-tag-muted">等待广播…</span>
+                                                }
+                                            </div>
+                                        </div>
+
+                                        @if (live is not null && live.IsConnectable)
+                                        {
+                                            var liveAddr = live.Address;
+                                            <button type="button"
+                                                    class="ls-btn-subtle is-accent ls-ble-connect-btn"
+                                                    disabled="@(Hub.ConnectionState != BleConnectionState.Disconnected)"
+                                                    title="@(Hub.IsConnected ? "当前已连接设备，请先断开后再连接新设备" : "连接该 BLE 设备")"
+                                                    @onclick="() => ConnectDeviceAsync(liveAddr, displayName)">
+                                                @(isConnectingThis ? "连接中…" : "连接")
+                                            </button>
+                                        }
+                                    </div>
+
+                                    @if (live is not null)
+                                    {
+                                        var favAdvBrief = BuildCompactAdvSummary(live);
+                                        if (!string.IsNullOrEmpty(favAdvBrief))
+                                        {
+                                            var liveAddrPreview = live.Address;
+                                            <div class="ls-ble-adv-preview ls-mono"
+                                                 title="点击打开独立窗口查看完整广播 (LKV)"
+                                                 @onclick="() => OpenAdvInspector(liveAddrPreview, displayName)">
+                                                @favAdvBrief
+                                            </div>
+                                        }
+                                    }
+
+                                    <div class="ls-ble-dev-foot">
+                                        <div class="ls-ble-dev-foot-left">
+                                            @if (live is not null && live.HasAdvDetail)
+                                            {
+                                                var liveAddr = live.Address;
+                                                <button type="button"
+                                                        class="ls-ble-link-btn"
+                                                        @onclick="() => OpenAdvInspector(liveAddr, displayName)">
+                                                    查看广播 ↗
+                                                </button>
+                                            }
+                                        </div>
+                                        <div class="ls-ble-dev-foot-right">
+                                            <button type="button"
+                                                    class="ls-ble-card-icon-btn @(isPinned ? "is-active" : string.Empty)"
+                                                    title="@(isPinned ? "取消收藏页置顶" : "置顶到收藏最上方")"
+                                                    @onclick="() => ToggleFavoritePin(fav)">
+                                                @(isPinned ? "已置顶" : "置顶")
+                                            </button>
+                                            <button type="button"
+                                                    class="ls-ble-card-icon-btn is-fav"
+                                                    title="移出收藏"
+                                                    @onclick="() => RemoveFavorite(fav)">
+                                                ★ 取消收藏
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            }
+                        }
+                    }
+                </div>
+            }
+            else
+            {
+                var services = activeConn!.Services;
+                var totalChars = services.Sum(s => s.Characteristics.Count);
+
+                <div class="ls-ble-pane-header">
+                    <div class="ls-ble-pane-title-group">
+                        <h3>GATT 服务与特征</h3>
+                        <span class="ls-ble-count-pill ls-mono">@services.Count 服务 / @totalChars 特征</span>
+                    </div>
+                </div>
+
+                <div class="ls-ble-filter-bar">
+                    <input type="text"
+                           class="ls-input ls-ble-search-input"
+                           placeholder="筛选服务或特征 UUID / 名称…"
+                           value="@_gattFilterText"
+                           @oninput="e => _gattFilterText = e.Value?.ToString() ?? string.Empty" />
+                </div>
+
+                <div class="ls-ble-scroll-area">
+                    @if (services.Count == 0)
+                    {
+                        <div class="ls-ble-empty-state">
+                            <div class="ls-ble-empty-title">未发现 GATT 服务</div>
+                            <div class="ls-ble-empty-sub">可点击顶部「刷新 GATT」重新无缓存读取。</div>
+                        </div>
+                    }
+                    else
+                    {
+                        @foreach (var svc in services)
+                        {
+                            var filteredChars = FilterCharacteristics(svc);
+                            if (!string.IsNullOrWhiteSpace(_gattFilterText) && filteredChars.Count == 0 && !ServiceMatchesFilter(svc))
+                            {
+                                continue;
+                            }
+
+                            var svcUuid = svc.Uuid;
+                            var isCollapsed = _collapsedServices.Contains(svcUuid);
+                            var fullSvcUuid = svcUuid.ToString("D").ToUpperInvariant();
+
+                            <div class="ls-ble-svc-card">
+                                <div class="ls-ble-svc-head" @onclick="() => ToggleServiceCollapse(svcUuid)">
+                                    <span class="ls-ble-chevron">@(isCollapsed ? "▸" : "▾")</span>
+                                    <div class="ls-ble-svc-title-wrap">
+                                        <span class="ls-ble-svc-name">@svc.DisplayName</span>
+                                        <button type="button"
+                                                class="ls-ble-uuid-pill ls-mono"
+                                                title="点击复制完整服务 UUID：@fullSvcUuid"
+                                                @onclick:stopPropagation="true"
+                                                @onclick="() => CopyTextAsync(fullSvcUuid, CopyLabelUuid)">
+                                            @svc.ShortUuid
+                                        </button>
+                                    </div>
+                                    <span class="ls-ble-svc-count ls-mono">@svc.Characteristics.Count</span>
+                                </div>
+
+                                @if (!isCollapsed)
+                                {
+                                    <div class="ls-ble-char-list">
+                                        @foreach (var ch in (string.IsNullOrWhiteSpace(_gattFilterText) ? svc.Characteristics : filteredChars))
+                                        {
+                                            var charRef = ch;
+                                            var fullCharUuid = ch.Uuid.ToString("D").ToUpperInvariant();
+                                            var isNotifying = Hub.IsNotifying(ch.ServiceUuid, ch.Uuid);
+                                            var isWriteTarget = _selectedWriteChar is not null
+                                                && _selectedWriteChar.ServiceUuid == ch.ServiceUuid
+                                                && _selectedWriteChar.Uuid == ch.Uuid;
+                                            var (lastVal, lastTime) = Hub.GetLastCharacteristicValue(ch.ServiceUuid, ch.Uuid);
+                                            var alias = Hub.GetCharacteristicAlias(ch.Uuid);
+                                            var isEditingAlias = _editingAliasCharUuid == ch.Uuid;
+
+                                            <div class="ls-ble-char-row @(isWriteTarget ? "is-target" : string.Empty)">
+                                                <div class="ls-ble-char-top">
+                                                    <div class="ls-ble-char-name-group">
+                                                        @if (isEditingAlias)
+                                                        {
+                                                            <input type="text"
+                                                                   class="ls-input ls-ble-alias-input"
+                                                                   placeholder="输入特征备注名（如 控制TX）"
+                                                                   value="@_editingAliasDraft"
+                                                                   @oninput="e => _editingAliasDraft = e.Value?.ToString() ?? string.Empty"
+                                                                   @onkeydown="e => OnAliasKeyDown(e, charRef.Uuid)"
+                                                                   @onblur="() => CommitAlias(charRef.Uuid)" />
+                                                        }
+                                                        else
+                                                        {
+                                                            @if (!string.IsNullOrWhiteSpace(alias))
+                                                            {
+                                                                <strong class="ls-ble-char-alias">@alias</strong>
+                                                                <span class="ls-ble-char-subname">@ch.DisplayName</span>
+                                                            }
+                                                            else
+                                                            {
+                                                                <span class="ls-ble-char-name">@ch.DisplayName</span>
+                                                            }
+                                                            <button type="button"
+                                                                    class="ls-ble-alias-btn"
+                                                                    title="给该特征添加备注名（便于区分多特征）"
+                                                                    @onclick="() => BeginEditAlias(charRef.Uuid, alias)">
+                                                                ✎
+                                                            </button>
+                                                        }
+                                                    </div>
+
+                                                    <button type="button"
+                                                            class="ls-ble-uuid-pill ls-mono"
+                                                            title="点击复制完整特征 UUID：@fullCharUuid"
+                                                            @onclick="() => CopyTextAsync(fullCharUuid, CopyLabelUuid)">
+                                                        @ch.ShortUuid
+                                                    </button>
+                                                </div>
+
+                                                <div class="ls-ble-char-ops">
+                                                    <div class="ls-ble-prop-list">
+                                                        @if (ch.CanRead) { <span class="ls-ble-prop is-r" title="Read">R</span> }
+                                                        @if (ch.CanWrite) { <span class="ls-ble-prop is-w" title="Write">W</span> }
+                                                        @if (ch.CanWriteWithoutResponse) { <span class="ls-ble-prop is-wnr" title="WriteWithoutResponse">WNR</span> }
+                                                        @if (ch.CanNotify) { <span class="ls-ble-prop is-n" title="Notify">N</span> }
+                                                        @if (ch.CanIndicate) { <span class="ls-ble-prop is-i" title="Indicate">I</span> }
+                                                    </div>
+
+                                                    <div class="ls-ble-char-btns">
+                                                        @if (ch.CanRead)
+                                                        {
+                                                            var isPendingRead = _pendingReadKeys.Contains((ch.ServiceUuid, ch.Uuid));
+                                                            <button type="button"
+                                                                    class="ls-ble-mini-btn"
+                                                                    disabled="@(_isLifecycleBusy || isPendingRead)"
+                                                                    @onclick="() => ReadCharAsync(charRef)">
+                                                                @(isPendingRead ? "读取中…" : "读取")
+                                                            </button>
+                                                        }
+                                                        @if (ch.CanSubscribe)
+                                                        {
+                                                            var isPendingNotify = _pendingNotifyKeys.Contains((ch.ServiceUuid, ch.Uuid));
+                                                            var notifyBtnText = isPendingNotify
+                                                                ? (isNotifying ? "关闭中…" : "开启中…")
+                                                                : (isNotifying ? "✓ 已订阅" : (ch.CanNotify ? "Notify" : "Indicate"));
+                                                            <button type="button"
+                                                                    class="ls-ble-mini-btn @(isNotifying ? "is-notify-on" : string.Empty)"
+                                                                    disabled="@(_isLifecycleBusy || isPendingNotify)"
+                                                                    title="@(isNotifying ? "已开启订阅，点击取消" : "点击开启实时推送订阅")"
+                                                                    @onclick="() => ToggleNotifyAsync(charRef)">
+                                                                @notifyBtnText
+                                                            </button>
+                                                        }
+                                                        @if (ch.CanWriteAny)
+                                                        {
+                                                            <button type="button"
+                                                                    class="ls-ble-mini-btn @(isWriteTarget ? "is-target-on" : string.Empty)"
+                                                                    title="@(isWriteTarget ? "再次点击取消选中当前写入目标" : "切换底部发送栏的写入目标为此特征")"
+                                                                    @onclick="() => ToggleWriteTarget(charRef)">
+                                                                @(isWriteTarget ? "✓ 当前写入" : "写入")
+                                                            </button>
+                                                        }
+                                                    </div>
+                                                </div>
+
+                                                @if (lastVal is not null)
+                                                {
+                                                    var preview = BleChunkHelper.FormatInlinePreview(lastVal, !_displayHex);
+                                                    <div class="ls-ble-char-lastval ls-mono"
+                                                         title="最新值（点击复制）"
+                                                         @onclick="() => CopyTextAsync(preview, CopyLabelPayload)">
+                                                        <span class="ls-ble-lastval-text">@preview</span>
+                                                        <span class="ls-ble-lastval-meta">@lastVal.Length B @(lastTime?.ToString("HH:mm:ss"))</span>
+                                                    </div>
+                                                }
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+                    }
+                </div>
+            }
+        </aside>
+
+        <!-- 右侧栏：实时日志流 + Wireshark 风格明细面板 + 发送栏 -->
+        <section class="ls-ble-right-pane">
+            @{
+                var logs = GetFilteredLogs();
+                var (rxBytes, txBytes, rxPkts, txPkts) = Hub.GetTrafficStats();
+                var logCharOptions = GetLogCharacteristicFilterOptions();
+            }
+
+            <div class="ls-ble-log-toolbar">
+                <div class="ls-ble-log-toolbar-left">
+                    <select class="ls-input ls-ble-select"
+                            title="按特征过滤收发日志"
+                            value="@_logFilterCharUuid"
+                            @onchange="e => _logFilterCharUuid = e.Value?.ToString() ?? string.Empty">
+                        <option value="">全部特征日志</option>
+                        @foreach (var opt in logCharOptions)
+                        {
+                            <option value="@opt.Key">@opt.Label</option>
+                        }
+                    </select>
+
+                    <div class="ls-ble-seg" role="group" aria-label="日志显示格式">
+                        <button type="button"
+                                class="ls-ble-seg-btn @(_displayHex ? "is-active" : string.Empty)"
+                                @onclick="() => _displayHex = true">
+                            HEX
+                        </button>
+                        <button type="button"
+                                class="ls-ble-seg-btn @(!_displayHex ? "is-active" : string.Empty)"
+                                @onclick="() => _displayHex = false">
+                            UTF-8
+                        </button>
+                    </div>
+
+                    <button type="button"
+                            class="ls-pill-toggle @(_autoScroll ? "is-active" : string.Empty)"
+                            @onclick="ToggleAutoScrollAsync">
+                        自动滚屏
+                    </button>
+                </div>
+
+                <div class="ls-ble-log-toolbar-right">
+                    <span class="ls-ble-traffic ls-mono">
+                        RX @rxBytes B (@rxPkts) · TX @txBytes B (@txPkts)
+                    </span>
+                    <button type="button"
+                            class="ls-btn-subtle"
+                            disabled="@(logs.Count == 0)"
+                            @onclick="CopyAllLogsAsync">
+                        复制
+                    </button>
+                    <button type="button"
+                            class="ls-btn-subtle"
+                            disabled="@(logs.Count == 0)"
+                            @onclick="ClearLogs">
+                        清空
+                    </button>
+                </div>
+            </div>
+
+            <div class="ls-ble-log-stream ls-mono" @ref="_logStreamRef">
+                @if (logs.Count == 0)
+                {
+                    <div class="ls-ble-empty-state">
+                        <div class="ls-ble-empty-title">暂无 BLE 通信记录</div>
+                        <div class="ls-ble-empty-sub">连接设备后，特征 Read / Write / Notify 数据都会带时间差与特征标识实时呈现在这里；点右侧「明细 ↗」可在独立窗口查看 HEX + ASCII 与分片详情，双击行可复制。</div>
+                    </div>
+                }
+                else
+                {
+                    @foreach (var entry in logs)
+                    {
+                        var entryId = entry.Id;
+                        var dirCss = entry.Direction switch
+                        {
+                            BleLogDirection.Rx => "is-rx",
+                            BleLogDirection.Tx => "is-tx",
+                            BleLogDirection.Read => "is-read",
+                            _ => "is-sys"
+                        };
+                        var contentText = entry.Direction == BleLogDirection.Sys
+                            ? (entry.SystemMessage ?? string.Empty)
+                            : (_displayHex ? BleChunkHelper.ToHexString(entry.Payload) : BleChunkHelper.FormatUtf8Safe(entry.Payload));
+                        var charBadgeLabel = entry.CharacteristicUuid.HasValue
+                            ? Hub.GetCharacteristicBadgeLabel(entry.CharacteristicUuid.Value)
+                            : entry.CharacteristicLabel;
+                        var isSelected = entry.Direction != BleLogDirection.Sys && _selectedLogId == entryId;
+
+                        <div class="ls-ble-log-row @dirCss @(isSelected ? "is-selected" : string.Empty)"
+                             @onclick="() => SelectLogForInspect(entry)"
+                             @ondblclick="() => CopyTextAsync(contentText, CopyLabelPayload)">
+                            <span class="ls-ble-log-time">@entry.Timestamp.ToString("HH:mm:ss.fff")</span>
+                            @if (entry.Direction != BleLogDirection.Sys)
+                            {
+                                <span class="ls-ble-log-delta" title="距上一条数据包的间隔时间">+@(entry.DeltaMs)ms</span>
+                            }
+                            <span class="ls-ble-log-dir @dirCss">@entry.Operation</span>
+                            @if (entry.Direction != BleLogDirection.Sys)
+                            {
+                                <span class="ls-ble-log-char ls-ble-c@entry.BadgeColorIndex" title="@entry.CharacteristicUuid?.ToString("D").ToUpperInvariant()">
+                                    @charBadgeLabel
+                                </span>
+                                <span class="ls-ble-log-len">@entry.Payload.Length B</span>
+                                @if (entry.SubChunks is { Count: > 1 })
+                                {
+                                    <span class="ls-ble-chunk-pill" title="已按 MTU 拆分为 @entry.SubChunks.Count 个底层写入子包，单击此行可展开对照">@entry.SubChunks.Count 分片</span>
+                                }
+                            }
+                            <span class="ls-ble-log-payload">@contentText</span>
+                            @if (entry.Direction != BleLogDirection.Sys && BleWindows.IsSupported)
+                            {
+                                <button type="button"
+                                        class="ls-ble-row-inspect-btn"
+                                        title="在独立窗口查看该数据包 HEX / ASCII 与 MTU 分片明细"
+                                        @onclick:stopPropagation="true"
+                                        @onclick="() => OpenPacketInspector(entryId)">
+                                    明细 ↗
+                                </button>
+                            }
+                        </div>
+                    }
+                }
+            </div>
+
+            <!-- 底部写入区（对齐主终端一体化输入卡片风格 + 支持下拉秒切任意可写特征） -->
+            <div class="ls-ble-send-panel">
+                @{
+                    var writableChars = GetAllWritableCharacteristics();
+                    var target = _selectedWriteChar;
+                    var isTargetReady = Hub.IsConnected && target is not null;
+                    var selectedTargetKey = target is not null ? BuildCharOptionKey(target) : string.Empty;
+                    var mtu = Hub.ConnectedDevice?.Mtu ?? BleChunkHelper.DefaultAttMtu;
+                    var maxChunk = BleChunkHelper.GetMaxWritePayloadLength(mtu);
+                    var (previewBytes, previewError) = TryBuildSendPayload();
+                    var chunkCount = previewBytes.Length > 0 && _autoChunkByMtu
+                        ? BleChunkHelper.SplitPayloadByMtu(previewBytes, mtu).Count
+                        : (previewBytes.Length > 0 ? 1 : 0);
+                }
+
+                <div class="ls-ble-send-head">
+                    <div class="ls-ble-target-info">
+                        @if (Hub.IsConnected && writableChars.Count > 0)
+                        {
+                            <span class="ls-ble-target-label">发送到</span>
+                            <select class="ls-input ls-ble-select ls-mono"
+                                    title="自由切换当前要写入的 GATT 特征（支持同一设备多个可写特征随时切换）"
+                                    value="@selectedTargetKey"
+                                    @onchange="e => OnWriteTargetSelectChanged(e, writableChars)">
+                                <option value="">未选择写入目标…</option>
+                                @foreach (var wc in writableChars)
+                                {
+                                    var optKey = BuildCharOptionKey(wc);
+                                    <option value="@optKey">@Hub.GetCharacteristicBadgeLabel(wc.Uuid) · @wc.DisplayName</option>
+                                }
+                            </select>
+                        }
+                        else
+                        {
+                            <span class="ls-ble-target-placeholder">
+                                @(Hub.IsConnected
+                                    ? "当前设备未发现支持写入（Write / WriteNoResp）的特征"
+                                    : "连接设备后，可在此直接下拉切换任意可写特征并发送 HEX / UTF-8 数据")
+                            </span>
+                        }
+                    </div>
+
+                    @if (target is not null && Hub.IsConnected)
+                    {
+                        <div class="ls-ble-send-mode-row">
+                            <div class="ls-ble-seg" role="group" aria-label="写入模式">
+                                <button type="button"
+                                        class="ls-ble-seg-btn @(_writeMode == BleWriteMode.WithResponse ? "is-active" : string.Empty)"
+                                        disabled="@(!target.CanWrite)"
+                                        title="Write With Response（等待设备确认）"
+                                        @onclick="() => _writeMode = BleWriteMode.WithResponse">
+                                    Write
+                                </button>
+                                <button type="button"
+                                        class="ls-ble-seg-btn @(_writeMode == BleWriteMode.WithoutResponse ? "is-active" : string.Empty)"
+                                        disabled="@(!target.CanWriteWithoutResponse)"
+                                        title="Write Without Response（无应答高速写入）"
+                                        @onclick="() => _writeMode = BleWriteMode.WithoutResponse">
+                                    WriteNoResp
+                                </button>
+                            </div>
+
+                            <button type="button"
+                                    class="ls-pill-toggle @(_autoChunkByMtu ? "is-active" : string.Empty)"
+                                    title="超出当前单包上限（MTU - 3 = @maxChunk 字节）时自动拆分多包顺序写入"
+                                    @onclick="() => _autoChunkByMtu = !_autoChunkByMtu">
+                                自动分包 (@maxChunk B)
+                            </button>
+                        </div>
+                    }
+                </div>
+
+                <div class="ls-send-box ls-ble-send-box @(!string.IsNullOrEmpty(previewError) ? "is-invalid" : string.Empty)">
+                    <textarea class="ls-textarea ls-mono"
+                              rows="2"
+                              placeholder="@(_sendAsHex ? "输入十六进制字节，例如 AA 55 01 02 或 0x01, 0x02（Enter 发送，Shift+Enter 换行，↑↓ 历史）" : "输入 UTF-8 文本（Enter 发送，Shift+Enter 换行，↑↓ 历史）")"
+                              value="@_sendText"
+                              @oninput="e => _sendText = e.Value?.ToString() ?? string.Empty"
+                              @onkeydown="OnSendKeyDown"></textarea>
+
+                    <div class="ls-send-actions">
+                        <div class="ls-send-options">
+                            <div class="ls-ble-seg" role="group" aria-label="发送编码模式">
+                                <button type="button"
+                                        class="ls-ble-seg-btn @(_sendAsHex ? "is-active" : string.Empty)"
+                                        @onclick="() => _sendAsHex = true">
+                                    HEX
+                                </button>
+                                <button type="button"
+                                        class="ls-ble-seg-btn @(!_sendAsHex ? "is-active" : string.Empty)"
+                                        @onclick="() => _sendAsHex = false">
+                                    UTF-8
+                                </button>
+                            </div>
+
+                            @if (_sendAsHex)
+                            {
+                                <button type="button"
+                                        class="ls-pill-toggle"
+                                        title="将当前 HEX 整理为大写空格分隔格式"
+                                        disabled="@(previewBytes.Length == 0 || !string.IsNullOrEmpty(previewError))"
+                                        @onclick="FormatSendHex">
+                                    整理空格
+                                </button>
+                            }
+                            else
+                            {
+                                <button type="button"
+                                        class="ls-pill-toggle @(_appendCr ? "is-active" : string.Empty)"
+                                        title="发送末尾追加回车 0x0D"
+                                        @onclick="() => _appendCr = !_appendCr">
+                                    \r
+                                </button>
+                                <button type="button"
+                                        class="ls-pill-toggle @(_appendLf ? "is-active" : string.Empty)"
+                                        title="发送末尾追加换行 0x0A"
+                                        @onclick="() => _appendLf = !_appendLf">
+                                    \n
+                                </button>
+                            }
+
+                            @if (!string.IsNullOrEmpty(previewError))
+                            {
+                                <span class="ls-ble-send-err">@previewError</span>
+                            }
+                            else if (previewBytes.Length > 0)
+                            {
+                                <span class="ls-ble-send-meta ls-mono">
+                                    @previewBytes.Length B@(chunkCount > 1 ? $" · 将按 MTU 分 {chunkCount} 包" : string.Empty)
+                                </span>
+                            }
+                            else
+                            {
+                                <span class="ls-shortcut-hint">Enter 发送 · Shift+Enter 换行 · ↑↓ 历史</span>
+                            }
+                        </div>
+
+                        <div class="ls-send-right-actions">
+                            <button type="button"
+                                    class="ls-send-btn"
+                                    disabled="@(!isTargetReady || _isLifecycleBusy || _isSending || previewBytes.Length == 0 || !string.IsNullOrEmpty(previewError))"
+                                    @onclick="SendPayloadAsync">
+                                @(_isSending ? "发送中…" : "发送")
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <!-- 广播包详情弹窗（对标 nRF Connect + LKV 格式与中文注释） -->
+    @if (_advModalAddress.HasValue)
+    {
+        var modalDev = _advModalFrozen ?? Hub.GetScannedDeviceByAddress(_advModalAddress.Value);
+        if (modalDev is not null)
+        {
+            var advRawBytes = BleAdvParser.BuildRawAdvBytes(modalDev.AdvSections);
+            var advRawHex = BleChunkHelper.ToHexString(advRawBytes);
+            var advRows = BleAdvParser.ParseSections(modalDev.AdvSections);
+
+            var scanRspBytes = BleAdvParser.BuildRawAdvBytes(modalDev.ScanRspSections);
+            var scanRspHex = BleChunkHelper.ToHexString(scanRspBytes);
+            var scanRspRows = BleAdvParser.ParseSections(modalDev.ScanRspSections);
+
+            <div class="ls-modal-backdrop" @onclick="CloseAdvModal">
+                <div class="ls-ble-adv-modal" role="dialog" aria-label="BLE 广播包解析详情" @onclick:stopPropagation="true">
+                    <header class="ls-drawer-header">
+                        <div>
+                            <h3>@modalDev.DisplayName · 广播包解析</h3>
+                            <p class="ls-drawer-subtitle ls-mono">@modalDev.AddressText · @BleAdvParser.GetAddressTypeDisplay(modalDev.AddressType)</p>
+                        </div>
+                        <div class="ls-ble-modal-head-actions">
+                            <button type="button"
+                                    class="ls-pill-toggle @(_advModalFrozen is not null ? "is-active" : string.Empty)"
+                                    title="冻结当前广播快照方便慢慢查看字段"
+                                    @onclick="() => ToggleFreezeAdvModal(modalDev)">
+                                @(_advModalFrozen is not null ? "已冻结" : "冻结刷新")
+                            </button>
+                            <button type="button" class="ls-icon-btn" aria-label="关闭" @onclick="CloseAdvModal">×</button>
+                        </div>
+                    </header>
+
+                    <div class="ls-ble-adv-modal-body">
+                        <!-- 顶部关键信息摘要（对标 nRF Connect） -->
+                        <div class="ls-ble-adv-kpi-grid">
+                            <div class="ls-ble-adv-kpi">
+                                <span class="ls-ble-adv-kpi-label">信号强度 (RSSI)</span>
+                                <strong class="ls-mono">@modalDev.Rssi dBm</strong>
+                            </div>
+                            <div class="ls-ble-adv-kpi">
+                                <span class="ls-ble-adv-kpi-label">广播类型</span>
+                                <strong>@BleAdvParser.GetPacketTypeDisplay(modalDev.LastAdvPacketType)</strong>
+                            </div>
+                            <div class="ls-ble-adv-kpi">
+                                <span class="ls-ble-adv-kpi-label">连接能力</span>
+                                <strong>@(modalDev.IsConnectable ? "可连接 (Connectable)" : "仅广播 (Non-connectable)")</strong>
+                            </div>
+                            <div class="ls-ble-adv-kpi">
+                                <span class="ls-ble-adv-kpi-label">估算广播间隔</span>
+                                <strong class="ls-mono">@(modalDev.EstimatedAdvIntervalMs.HasValue ? $"~{modalDev.EstimatedAdvIntervalMs.Value:0} ms" : "采样中…")</strong>
+                            </div>
+                            <div class="ls-ble-adv-kpi">
+                                <span class="ls-ble-adv-kpi-label">发射功率 (TxPower)</span>
+                                <strong class="ls-mono">@(modalDev.TxPowerLevel.HasValue ? $"{modalDev.TxPowerLevel.Value:+#;-#;0} dBm" : "未广播")</strong>
+                            </div>
+                            <div class="ls-ble-adv-kpi">
+                                <span class="ls-ble-adv-kpi-label">已捕获包数</span>
+                                <strong class="ls-mono">@modalDev.PacketCount 包</strong>
+                            </div>
+                        </div>
+
+                        <!-- 主广播帧 ADV LKV 表格 -->
+                        <section class="ls-ble-lkv-section">
+                            <div class="ls-ble-lkv-head">
+                                <h4>主广播帧（ADV） · @advRawBytes.Length 字节</h4>
+                                @if (!string.IsNullOrEmpty(advRawHex))
+                                {
+                                    <button type="button"
+                                            class="ls-ble-mini-btn"
+                                            @onclick="() => CopyTextAsync(advRawHex, CopyLabelAdv)">
+                                        复制完整 HEX
+                                    </button>
+                                }
+                            </div>
+                            @if (!string.IsNullOrEmpty(advRawHex))
+                            {
+                                <div class="ls-ble-raw-hex-box ls-mono">@advRawHex</div>
+                                <table class="ls-ble-lkv-table">
+                                    <thead>
+                                        <tr>
+                                            <th class="col-len">Len</th>
+                                            <th class="col-key">Key / Type</th>
+                                            <th class="col-val">Value (HEX)</th>
+                                            <th class="col-note">字段类型与注释</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var r in advRows)
+                                        {
+                                            var valCopy = r.ValueHex;
+                                            <tr>
+                                                <td class="ls-mono col-len">0x@(r.Length.ToString("X2"))<small>(@r.Length)</small></td>
+                                                <td class="ls-mono col-key">@r.TypeHex</td>
+                                                <td class="ls-mono col-val" title="点击复制该段 Value HEX" @onclick="() => CopyTextAsync(valCopy, CopyLabelAdv)">
+                                                    @(string.IsNullOrEmpty(r.ValueHex) ? "(空)" : r.ValueHex)
+                                                </td>
+                                                <td class="col-note">
+                                                    <strong>@r.TypeName</strong>
+                                                    <div class="ls-ble-lkv-anno">@r.Annotation</div>
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            }
+                            else
+                            {
+                                <div class="ls-ble-lkv-empty">暂未捕获到主广播 AD 结构段。</div>
+                            }
+                        </section>
+
+                        <!-- 扫描响应帧 SCAN_RSP LKV 表格（若有） -->
+                        @if (scanRspRows.Count > 0)
+                        {
+                            <section class="ls-ble-lkv-section">
+                                <div class="ls-ble-lkv-head">
+                                    <h4>扫描响应帧（SCAN_RSP） · @scanRspBytes.Length 字节</h4>
+                                    <button type="button"
+                                            class="ls-ble-mini-btn"
+                                            @onclick="() => CopyTextAsync(scanRspHex, CopyLabelAdv)">
+                                        复制完整 HEX
+                                    </button>
+                                </div>
+                                <div class="ls-ble-raw-hex-box ls-mono">@scanRspHex</div>
+                                <table class="ls-ble-lkv-table">
+                                    <thead>
+                                        <tr>
+                                            <th class="col-len">Len</th>
+                                            <th class="col-key">Key / Type</th>
+                                            <th class="col-val">Value (HEX)</th>
+                                            <th class="col-note">字段类型与注释</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var r in scanRspRows)
+                                        {
+                                            var valCopy = r.ValueHex;
+                                            <tr>
+                                                <td class="ls-mono col-len">0x@(r.Length.ToString("X2"))<small>(@r.Length)</small></td>
+                                                <td class="ls-mono col-key">@r.TypeHex</td>
+                                                <td class="ls-mono col-val" title="点击复制该段 Value HEX" @onclick="() => CopyTextAsync(valCopy, CopyLabelAdv)">
+                                                    @(string.IsNullOrEmpty(r.ValueHex) ? "(空)" : r.ValueHex)
+                                                </td>
+                                                <td class="col-note">
+                                                    <strong>@r.TypeName</strong>
+                                                    <div class="ls-ble-lkv-anno">@r.Annotation</div>
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </section>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private const string CopyLabelMac = "MAC";
+    private const string CopyLabelUuid = "UUID";
+    private const string CopyLabelAdv = "广播数据";
+    private const string CopyLabelPayload = "内容";
+    private const string ScanTabAll = "all";
+    private const string ScanTabFavorites = "favorites";
+
+    [Parameter]
+    public bool IsDetachedWindow { get; set; }
+
+    [Parameter]
+    public EventCallback OnPopOutRequested { get; set; }
+
+    [Inject]
+    private BleSessionHub Hub { get; set; } = default!;
+
+    [Inject]
+    private WorkbenchSettings Settings { get; set; } = default!;
+
+    [Inject]
+    private IBleWindowService BleWindows { get; set; } = default!;
+
+    [Inject]
+    private IJSRuntime JS { get; set; } = default!;
+
+    private ElementReference _logStreamRef;
+    private IJSObjectReference? _jsModule;
+
+    private readonly HashSet<Guid> _collapsedServices = [];
+    private readonly List<string> _sendHistory = [];
+    private readonly Dictionary<ulong, int> _manualOrderRanks = [];
+
+    private string _scanTab = ScanTabAll;
+    private string _scanFilterText = string.Empty;
+    private int _minRssi = -90;
+    private bool _hideUnnamed = true;
+    private bool _autoSortByRssi;
+    private bool _showScanWhileConnected;
+
+    private ulong? _advModalAddress;
+    private BleScannedDeviceItem? _advModalFrozen;
+
+    private string _gattFilterText = string.Empty;
+    private string _logFilterCharUuid = string.Empty;
+    private bool _displayHex = true;
+    private bool _autoScroll = true;
+    private long? _selectedLogId;
+
+    private BleCharacteristicInfo? _selectedWriteChar;
+    private bool _writeTargetClearedByUser;
+    private BleWriteMode _writeMode = BleWriteMode.Auto;
+    private bool _autoChunkByMtu = true;
+    private bool _sendAsHex = true;
+    private bool _appendCr;
+    private bool _appendLf;
+    private string _sendText = string.Empty;
+    private int _historyCursor = -1;
+
+    private Guid? _editingAliasCharUuid;
+    private string _editingAliasDraft = string.Empty;
+
+    private ulong? _connectingAddress;
+    private readonly HashSet<(Guid ServiceUuid, Guid CharUuid)> _pendingReadKeys = [];
+    private readonly HashSet<(Guid ServiceUuid, Guid CharUuid)> _pendingNotifyKeys = [];
+    private bool _isLifecycleBusy;
+    private bool _isSending;
+    private bool _needScrollToBottom;
+    private string? _copyToast;
+    private CancellationTokenSource? _toastCts;
+    private bool _disposed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Hub.StateChanged += HandleHubStateChanged;
+        Hub.ScanListChanged += HandleScanListChanged;
+        Hub.LogChanged += HandleLogChanged;
+        Settings.Changed += HandleSettingsChanged;
+        await Hub.RefreshAdapterAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            try
+            {
+                _jsModule = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/LinkStudio.UI/js/workbench.js");
+            }
+            catch
+            {
+                // 忽略脚本加载异常。
+            }
+        }
+
+        if (_needScrollToBottom && _autoScroll && _jsModule is not null)
+        {
+            _needScrollToBottom = false;
+            try
+            {
+                await _jsModule.InvokeVoidAsync("scrollToBottom", _logStreamRef, true);
+            }
+            catch
+            {
+                // 忽略窗口关闭瞬间的 JS 调用异常。
+            }
+        }
+    }
+
+    private async Task RequestPopOutAsync()
+    {
+        if (OnPopOutRequested.HasDelegate)
+        {
+            await OnPopOutRequested.InvokeAsync();
+        }
+    }
+
+    private void HandleSettingsChanged()
+    {
+        if (_disposed) return;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void HandleHubStateChanged()
+    {
+        if (_disposed) return;
+
+        if (!Hub.IsConnected)
+        {
+            _selectedWriteChar = null;
+            _writeTargetClearedByUser = false;
+            _connectingAddress = null;
+        }
+        else if (_selectedWriteChar is null && !_writeTargetClearedByUser)
+        {
+            AutoSelectFirstWritableCharacteristic();
+        }
+
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void HandleScanListChanged()
+    {
+        if (_disposed) return;
+        if (Hub.IsConnected && !_showScanWhileConnected) return;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void HandleLogChanged()
+    {
+        if (_disposed) return;
+        if (_autoScroll)
+        {
+            _needScrollToBottom = true;
+        }
+
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private async Task RefreshAdapterAsync()
+    {
+        if (_isLifecycleBusy) return;
+        _isLifecycleBusy = true;
+        try
+        {
+            await Hub.RefreshAdapterAsync();
+        }
+        finally
+        {
+            _isLifecycleBusy = false;
+        }
+    }
+
+    private async Task ToggleScanAsync()
+    {
+        if (Hub.IsScanning)
+        {
+            await Hub.StopScanAsync();
+        }
+        else
+        {
+            await Hub.StartScanAsync();
+        }
+    }
+
+    private async Task RefreshScanListAsync()
+    {
+        _manualOrderRanks.Clear();
+        _advModalAddress = null;
+        _advModalFrozen = null;
+        await Hub.RefreshScanAsync();
+    }
+
+    private void ToggleAutoSortByRssi(IReadOnlyList<BleScannedDeviceItem> allDevices)
+    {
+        if (_autoSortByRssi)
+        {
+            // 关闭自动刷新时定格当前按信号排好的位置，避免突然跳回旧顺序。
+            _manualOrderRanks.Clear();
+            var snapshot = allDevices
+                .OrderByDescending(d => d.Rssi)
+                .ThenBy(d => d.FirstSeenOrder)
+                .ToList();
+            for (var i = 0; i < snapshot.Count; i++)
+            {
+                _manualOrderRanks[snapshot[i].Address] = i;
+            }
+            _autoSortByRssi = false;
+        }
+        else
+        {
+            _autoSortByRssi = true;
+        }
+    }
+
+    private void OnMinRssiChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var rssi))
+        {
+            _minRssi = rssi;
+        }
+    }
+
+    private void ToggleFavoriteFromAll(string addressText, string? displayName, BleAddressType addressType)
+    {
+        // 安卓/iOS 等随机 MAC 设备默认按设备名收藏，避免下次重开广播换 MAC 找不到。
+        var preferByName = addressType == BleAddressType.Random && !string.IsNullOrWhiteSpace(displayName);
+        Settings.Ble.ToggleFavorite(addressText, displayName, preferByName);
+        Settings.NotifyChanged();
+    }
+
+    private void RemoveFavorite(BleFavoriteDeviceConfig fav)
+    {
+        Settings.Ble.RemoveFavorite(fav);
+        Settings.NotifyChanged();
+    }
+
+    private void ToggleFavoriteMatchMode(BleFavoriteDeviceConfig fav)
+    {
+        Settings.Ble.ToggleFavoriteMatchMode(fav);
+        Settings.NotifyChanged();
+    }
+
+    private void ToggleFavoritePin(BleFavoriteDeviceConfig fav)
+    {
+        Settings.Ble.ToggleFavoritePin(fav);
+        Settings.NotifyChanged();
+    }
+
+    private void TogglePinInAll(string addressText)
+    {
+        Settings.Ble.TogglePinInAll(addressText);
+        Settings.NotifyChanged();
+    }
+
+    private void OpenAdvInspector(ulong address, string displayName)
+    {
+        if (BleWindows.IsSupported)
+        {
+            BleWindows.OpenAdvInspector(address, displayName);
+            return;
+        }
+
+        _advModalAddress = address;
+        _advModalFrozen = null;
+    }
+
+    private void ToggleFreezeAdvModal(BleScannedDeviceItem current)
+    {
+        _advModalFrozen = _advModalFrozen is null ? current : null;
+    }
+
+    private void CloseAdvModal()
+    {
+        _advModalAddress = null;
+        _advModalFrozen = null;
+    }
+
+    private void ToggleServiceCollapse(Guid serviceUuid)
+    {
+        if (!_collapsedServices.Add(serviceUuid))
+        {
+            _collapsedServices.Remove(serviceUuid);
+        }
+    }
+
+    private async Task ConnectDeviceAsync(ulong address, string? name)
+    {
+        if (_isLifecycleBusy) return;
+        _isLifecycleBusy = true;
+        _connectingAddress = address;
+        try
+        {
+            var ok = await Hub.ConnectAsync(address, name);
+            if (ok)
+            {
+                _showScanWhileConnected = false;
+                _writeTargetClearedByUser = false;
+                _advModalAddress = null;
+                _advModalFrozen = null;
+                _collapsedServices.Clear();
+                _logFilterCharUuid = string.Empty;
+                AutoSelectFirstWritableCharacteristic();
+            }
+        }
+        finally
+        {
+            _connectingAddress = null;
+            _isLifecycleBusy = false;
+        }
+    }
+
+    private async Task RefreshGattAsync()
+    {
+        if (_isLifecycleBusy) return;
+        _isLifecycleBusy = true;
+        try
+        {
+            _selectedWriteChar = null;
+            await Hub.RefreshGattAsync();
+            AutoSelectFirstWritableCharacteristic();
+        }
+        finally
+        {
+            _isLifecycleBusy = false;
+        }
+    }
+
+    private async Task DisconnectAsync()
+    {
+        if (_isLifecycleBusy) return;
+        _isLifecycleBusy = true;
+        try
+        {
+            await Hub.DisconnectAsync();
+            _selectedWriteChar = null;
+        }
+        finally
+        {
+            _isLifecycleBusy = false;
+        }
+    }
+
+    private async Task ReadCharAsync(BleCharacteristicInfo characteristic)
+    {
+        var key = (characteristic.ServiceUuid, characteristic.Uuid);
+        if (_isLifecycleBusy || !_pendingReadKeys.Add(key)) return;
+        try
+        {
+            await Hub.ReadCharacteristicAsync(characteristic);
+        }
+        finally
+        {
+            _pendingReadKeys.Remove(key);
+        }
+    }
+
+    private async Task ToggleNotifyAsync(BleCharacteristicInfo characteristic)
+    {
+        var key = (characteristic.ServiceUuid, characteristic.Uuid);
+        if (_isLifecycleBusy || !_pendingNotifyKeys.Add(key)) return;
+        try
+        {
+            await Hub.ToggleNotifyAsync(characteristic);
+        }
+        finally
+        {
+            _pendingNotifyKeys.Remove(key);
+        }
+    }
+
+    private List<BleCharacteristicInfo> GetAllWritableCharacteristics()
+    {
+        var services = Hub.ConnectedDevice?.Services;
+        if (services is null) return [];
+
+        var list = new List<BleCharacteristicInfo>();
+        foreach (var svc in services)
+        {
+            foreach (var ch in svc.Characteristics)
+            {
+                if (ch.CanWriteAny)
+                {
+                    list.Add(ch);
+                }
+            }
+        }
+
+        return list;
+    }
+
+    private static string BuildCharOptionKey(BleCharacteristicInfo ch) =>
+        $"{ch.ServiceUuid:N}|{ch.Uuid:N}";
+
+    private void OnWriteTargetSelectChanged(ChangeEventArgs e, List<BleCharacteristicInfo> writableChars)
+    {
+        var key = e.Value?.ToString() ?? string.Empty;
+        if (string.IsNullOrEmpty(key))
+        {
+            _selectedWriteChar = null;
+            _writeTargetClearedByUser = true;
+            return;
+        }
+
+        var matched = writableChars.FirstOrDefault(c => string.Equals(BuildCharOptionKey(c), key, StringComparison.Ordinal));
+        if (matched is not null)
+        {
+            SelectWriteTarget(matched);
+        }
+    }
+
+    private void ToggleWriteTarget(BleCharacteristicInfo characteristic)
+    {
+        if (_selectedWriteChar is not null &&
+            _selectedWriteChar.ServiceUuid == characteristic.ServiceUuid &&
+            _selectedWriteChar.Uuid == characteristic.Uuid)
+        {
+            _selectedWriteChar = null;
+            _writeTargetClearedByUser = true;
+            return;
+        }
+
+        SelectWriteTarget(characteristic);
+    }
+
+    private void SelectWriteTarget(BleCharacteristicInfo characteristic)
+    {
+        _selectedWriteChar = characteristic;
+        _writeTargetClearedByUser = false;
+        if (characteristic.CanWrite && !characteristic.CanWriteWithoutResponse)
+        {
+            _writeMode = BleWriteMode.WithResponse;
+        }
+        else if (characteristic.CanWriteWithoutResponse && !characteristic.CanWrite)
+        {
+            _writeMode = BleWriteMode.WithoutResponse;
+        }
+        else if (_writeMode == BleWriteMode.Auto)
+        {
+            _writeMode = characteristic.CanWriteWithoutResponse
+                ? BleWriteMode.WithoutResponse
+                : BleWriteMode.WithResponse;
+        }
+    }
+
+    private void AutoSelectFirstWritableCharacteristic()
+    {
+        var services = Hub.ConnectedDevice?.Services;
+        if (services is null) return;
+
+        BleCharacteristicInfo? fallback = null;
+        foreach (var svc in services)
+        {
+            var isStandardGap = BleUuidCatalog.TryExtractSig16(svc.Uuid, out var shortId) && shortId is 0x1800 or 0x1801;
+            foreach (var ch in svc.Characteristics)
+            {
+                if (!ch.CanWriteAny) continue;
+                if (!isStandardGap)
+                {
+                    SelectWriteTarget(ch);
+                    return;
+                }
+
+                fallback ??= ch;
+            }
+        }
+
+        if (fallback is not null)
+        {
+            SelectWriteTarget(fallback);
+        }
+    }
+
+    private void BeginEditAlias(Guid charUuid, string currentAlias)
+    {
+        _editingAliasCharUuid = charUuid;
+        _editingAliasDraft = currentAlias;
+    }
+
+    private void OnAliasKeyDown(KeyboardEventArgs e, Guid charUuid)
+    {
+        if (e.Key == "Enter")
+        {
+            CommitAlias(charUuid);
+        }
+        else if (e.Key == "Escape")
+        {
+            _editingAliasCharUuid = null;
+        }
+    }
+
+    private void CommitAlias(Guid charUuid)
+    {
+        if (_editingAliasCharUuid != charUuid) return;
+        Hub.SetCharacteristicAlias(charUuid, _editingAliasDraft);
+        _editingAliasCharUuid = null;
+    }
+
+    private void SelectLogForInspect(BleLogEntry entry)
+    {
+        if (entry.Direction == BleLogDirection.Sys)
+        {
+            return;
+        }
+
+        _selectedLogId = entry.Id;
+        Hub.SelectInspectedLog(entry.Id);
+    }
+
+    private void OpenPacketInspector(long entryId)
+    {
+        _selectedLogId = entryId;
+        BleWindows.OpenPacketInspector(entryId);
+    }
+
+    private void ClearLogs()
+    {
+        _selectedLogId = null;
+        Hub.SelectInspectedLog(null);
+        Hub.ClearLogs();
+    }
+
+    private (byte[] Bytes, string? Error) TryBuildSendPayload()
+    {
+        if (string.IsNullOrWhiteSpace(_sendText))
+        {
+            return ([], null);
+        }
+
+        if (_sendAsHex)
+        {
+            return ToolboxHelper.TryParseFlexibleHex(_sendText, out var bytes, out var err)
+                ? (bytes, null)
+                : ([], err);
+        }
+
+        var suffix = (_appendCr ? "\r" : string.Empty) + (_appendLf ? "\n" : string.Empty);
+        return (Encoding.UTF8.GetBytes(_sendText + suffix), null);
+    }
+
+    private void FormatSendHex()
+    {
+        if (_sendAsHex && ToolboxHelper.TryParseFlexibleHex(_sendText, out var bytes, out _))
+        {
+            _sendText = ToolboxHelper.FormatSpacedHex(bytes);
+        }
+    }
+
+    private async Task OnSendKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !e.ShiftKey)
+        {
+            await SendPayloadAsync();
+        }
+        else if (e.Key == "ArrowUp" && _sendHistory.Count > 0)
+        {
+            _historyCursor = _historyCursor < 0
+                ? _sendHistory.Count - 1
+                : Math.Max(0, _historyCursor - 1);
+            _sendText = _sendHistory[_historyCursor];
+        }
+        else if (e.Key == "ArrowDown" && _historyCursor >= 0)
+        {
+            _historyCursor++;
+            if (_historyCursor >= _sendHistory.Count)
+            {
+                _historyCursor = -1;
+                _sendText = string.Empty;
+            }
+            else
+            {
+                _sendText = _sendHistory[_historyCursor];
+            }
+        }
+    }
+
+    private async Task SendPayloadAsync()
+    {
+        if (_isLifecycleBusy || _isSending || _selectedWriteChar is null || !Hub.IsConnected) return;
+        var (bytes, error) = TryBuildSendPayload();
+        if (!string.IsNullOrEmpty(error) || bytes.Length == 0) return;
+
+        _isSending = true;
+        try
+        {
+            var ok = await Hub.WriteCharacteristicAsync(_selectedWriteChar, bytes, _writeMode, _autoChunkByMtu);
+            if (ok)
+            {
+                var trimmed = _sendText.Trim();
+                if (!string.IsNullOrEmpty(trimmed) && (_sendHistory.Count == 0 || _sendHistory[^1] != trimmed))
+                {
+                    _sendHistory.Add(trimmed);
+                    if (_sendHistory.Count > 50)
+                    {
+                        _sendHistory.RemoveAt(0);
+                    }
+                }
+                _historyCursor = -1;
+            }
+        }
+        finally
+        {
+            _isSending = false;
+        }
+    }
+
+    private async Task ToggleAutoScrollAsync()
+    {
+        _autoScroll = !_autoScroll;
+        if (_autoScroll && _jsModule is not null)
+        {
+            try
+            {
+                await _jsModule.InvokeVoidAsync("scrollToBottom", _logStreamRef, true);
+            }
+            catch
+            {
+                // 忽略滚动异常。
+            }
+        }
+    }
+
+    private async Task CopyAllLogsAsync()
+    {
+        var logs = GetFilteredLogs();
+        if (logs.Count == 0) return;
+
+        var sb = new StringBuilder(logs.Count * 64);
+        foreach (var entry in logs)
+        {
+            var text = entry.Direction == BleLogDirection.Sys
+                ? (entry.SystemMessage ?? string.Empty)
+                : (_displayHex ? BleChunkHelper.ToHexString(entry.Payload) : BleChunkHelper.FormatUtf8Safe(entry.Payload));
+            sb.Append(entry.Timestamp.ToString("HH:mm:ss.fff"))
+              .Append(' ')
+              .Append(entry.Operation);
+            if (entry.Direction != BleLogDirection.Sys)
+            {
+                sb.Append(" [").Append(entry.CharacteristicLabel).Append("] ");
+            }
+            else
+            {
+                sb.Append(' ');
+            }
+            sb.AppendLine(text);
+        }
+
+        await CopyTextAsync(sb.ToString(), "全部日志");
+    }
+
+    private async Task CopyTextAsync(string text, string label)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);
+            ShowCopyToast($"已复制 {label}");
+        }
+        catch
+        {
+            // 忽略剪贴板权限异常。
+        }
+    }
+
+    private void ShowCopyToast(string message)
+    {
+        _copyToast = message;
+        _toastCts?.Cancel();
+        _toastCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _toastCts = cts;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(1800, cts.Token);
+                if (!_disposed)
+                {
+                    _copyToast = null;
+                    await InvokeAsync(StateHasChanged);
+                }
+            }
+            catch (TaskCanceledException)
+            {
+                // 被新的提示替代。
+            }
+        });
+    }
+
+    private List<BleScannedDeviceItem> BuildAllTabDevices(IReadOnlyList<BleScannedDeviceItem> all)
+    {
+        var query = _scanFilterText.Trim();
+        var pinnedList = Settings.Ble.PinnedAddresses;
+        IEnumerable<BleScannedDeviceItem> seq = all;
+
+        if (_hideUnnamed)
+        {
+            seq = seq.Where(d => d.HasName || Settings.Ble.IsPinnedInAll(d.AddressText));
+        }
+
+        if (_minRssi > -120)
+        {
+            seq = seq.Where(d => d.Rssi >= _minRssi || Settings.Ble.IsPinnedInAll(d.AddressText));
+        }
+
+        if (!string.IsNullOrEmpty(query))
+        {
+            seq = seq.Where(d =>
+                d.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                d.AddressText.Contains(query, StringComparison.OrdinalIgnoreCase));
+        }
+
+        // 置顶设备始终在最上方；开启「自动刷新」时按 RSSI 实时排序，关闭时保持固定位置不乱跳。
+        var orderedByPin = seq.OrderBy(d =>
+        {
+            var pinIdx = pinnedList.FindIndex(a => string.Equals(a, d.AddressText, StringComparison.OrdinalIgnoreCase));
+            return pinIdx >= 0 ? pinIdx : int.MaxValue;
+        });
+
+        return _autoSortByRssi
+            ? orderedByPin.ThenByDescending(d => d.Rssi).ThenBy(d => d.FirstSeenOrder).ToList()
+            : orderedByPin
+                .ThenBy(d => _manualOrderRanks.TryGetValue(d.Address, out var rank) ? rank : int.MaxValue)
+                .ThenBy(d => d.FirstSeenOrder)
+                .ToList();
+    }
+
+    private static string BuildCompactAdvSummary(BleScannedDeviceItem dev)
+    {
+        var parts = new List<string>(4);
+
+        if (dev.ServiceUuids.Count > 0)
+        {
+            var shown = dev.ServiceUuids.Take(3).Select(BleUuidCatalog.FormatShortUuid);
+            var suffix = dev.ServiceUuids.Count > 3 ? $" +{dev.ServiceUuids.Count - 3}" : string.Empty;
+            parts.Add($"UUID: {string.Join(", ", shown)}{suffix}");
+        }
+
+        if (dev.ManufacturerData.Count > 0)
+        {
+            var first = dev.ManufacturerData[0];
+            var previewLen = Math.Min(first.Data.Length, 8);
+            var hex = previewLen > 0 ? BleChunkHelper.ToHexString(first.Data.AsSpan(0, previewLen)) : string.Empty;
+            var ellipsis = first.Data.Length > previewLen ? " ..." : string.Empty;
+            parts.Add($"{first.CompanyName}: {hex}{ellipsis}".TrimEnd());
+        }
+
+        if (dev.TxPowerLevel.HasValue)
+        {
+            parts.Add($"Tx: {dev.TxPowerLevel.Value:+#;-#;0} dBm");
+        }
+
+        if (parts.Count == 0 && dev.AdvSections.Count > 0)
+        {
+            var raw = BleAdvParser.BuildRawAdvBytes(dev.AdvSections);
+            var previewLen = Math.Min(raw.Length, 12);
+            var hex = BleChunkHelper.ToHexString(raw.AsSpan(0, previewLen));
+            parts.Add($"ADV: {hex}{(raw.Length > previewLen ? " ..." : string.Empty)}");
+        }
+
+        return string.Join(" · ", parts);
+    }
+
+    private sealed record FavoriteRow(BleFavoriteDeviceConfig Config, BleScannedDeviceItem? Live);
+
+    private List<FavoriteRow> BuildFavoriteTabDevices(IReadOnlyList<BleScannedDeviceItem> all)
+    {
+        var liveByAddr = all.ToDictionary(d => d.AddressText, StringComparer.OrdinalIgnoreCase);
+        var query = _scanFilterText.Trim();
+
+        var rows = new List<FavoriteRow>(Settings.Ble.Favorites.Count);
+        foreach (var fav in Settings.Ble.Favorites)
+        {
+            BleScannedDeviceItem? live;
+            if (fav.MatchByName && !string.IsNullOrWhiteSpace(fav.Name))
+            {
+                // 按名称匹配（兼容随机 MAC 设备）：优先取最近收到广播且信号最强的同名在线设备。
+                live = all
+                    .Where(d => d.HasName && string.Equals(d.Name, fav.Name, StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(d => d.LastSeenMs)
+                    .ThenByDescending(d => d.Rssi)
+                    .FirstOrDefault();
+            }
+            else
+            {
+                liveByAddr.TryGetValue(fav.Address, out live);
+            }
+
+            if (live is not null)
+            {
+                Settings.Ble.UpdateFavoriteLiveInfo(fav, live.AddressText, live.HasName ? live.Name : null);
+            }
+
+            if (!string.IsNullOrEmpty(query))
+            {
+                var nameMatch = (live?.Name ?? fav.Name).Contains(query, StringComparison.OrdinalIgnoreCase);
+                var macMatch = (live?.AddressText ?? fav.Address).Contains(query, StringComparison.OrdinalIgnoreCase);
+                if (!nameMatch && !macMatch)
+                {
+                    continue;
+                }
+            }
+
+            rows.Add(new FavoriteRow(fav, live));
+        }
+
+        // 收藏页同样支持置顶，且保持收藏固定位置不随 RSSI 波动乱跳。
+        return rows
+            .OrderByDescending(r => r.Config.IsPinned)
+            .ToList();
+    }
+
+    private bool ServiceMatchesFilter(BleServiceInfo svc)
+    {
+        var q = _gattFilterText.Trim();
+        if (string.IsNullOrEmpty(q)) return true;
+        return svc.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase)
+            || svc.ShortUuid.Contains(q, StringComparison.OrdinalIgnoreCase)
+            || svc.Uuid.ToString("D").Contains(q, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private List<BleCharacteristicInfo> FilterCharacteristics(BleServiceInfo svc)
+    {
+        var q = _gattFilterText.Trim();
+        if (string.IsNullOrEmpty(q) || ServiceMatchesFilter(svc))
+        {
+            return svc.Characteristics.ToList();
+        }
+
+        return svc.Characteristics
+            .Where(c =>
+                c.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                c.ShortUuid.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                c.Uuid.ToString("D").Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                Hub.GetCharacteristicAlias(c.Uuid).Contains(q, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+    }
+
+    private List<BleLogEntry> GetFilteredLogs()
+    {
+        var all = Hub.GetLogsSnapshot();
+        if (string.IsNullOrWhiteSpace(_logFilterCharUuid) || !Guid.TryParse(_logFilterCharUuid, out var targetUuid))
+        {
+            return all.ToList();
+        }
+
+        return all.Where(l => l.Direction == BleLogDirection.Sys || l.CharacteristicUuid == targetUuid).ToList();
+    }
+
+    private List<(string Key, string Label)> GetLogCharacteristicFilterOptions()
+    {
+        var map = new Dictionary<Guid, string>();
+        if (Hub.ConnectedDevice is not null)
+        {
+            foreach (var svc in Hub.ConnectedDevice.Services)
+            {
+                foreach (var ch in svc.Characteristics)
+                {
+                    map[ch.Uuid] = Hub.GetCharacteristicBadgeLabel(ch.Uuid);
+                }
+            }
+        }
+
+        foreach (var entry in Hub.GetLogsSnapshot())
+        {
+            if (entry.CharacteristicUuid.HasValue && !map.ContainsKey(entry.CharacteristicUuid.Value))
+            {
+                map[entry.CharacteristicUuid.Value] = Hub.GetCharacteristicBadgeLabel(entry.CharacteristicUuid.Value);
+            }
+        }
+
+        return map.Select(kv => (kv.Key.ToString("D"), kv.Value)).ToList();
+    }
+
+    private static string GetAdapterShortLabel(BleAdapterStatus status) => status switch
+    {
+        BleAdapterStatus.Ready => "蓝牙已就绪",
+        BleAdapterStatus.PoweredOff => "蓝牙已关闭",
+        BleAdapterStatus.NoHardware => "无蓝牙硬件",
+        BleAdapterStatus.LowEnergyUnsupported => "不支持 BLE",
+        BleAdapterStatus.Unsupported => "环境不支持",
+        _ => "检测中"
+    };
+
+    private static int GetSignalBars(short rssi) => rssi switch
+    {
+        >= -60 => 4,
+        >= -72 => 3,
+        >= -84 => 2,
+        >= -95 => 1,
+        _ => 0
+    };
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        Hub.StateChanged -= HandleHubStateChanged;
+        Hub.ScanListChanged -= HandleScanListChanged;
+        Hub.LogChanged -= HandleLogChanged;
+        Settings.Changed -= HandleSettingsChanged;
+        _toastCts?.Cancel();
+        _toastCts?.Dispose();
+        if (_jsModule is not null)
+        {
+            try
+            {
+                await _jsModule.DisposeAsync();
+            }
+            catch
+            {
+                // 忽略释放异常。
+            }
+        }
+    }
+}

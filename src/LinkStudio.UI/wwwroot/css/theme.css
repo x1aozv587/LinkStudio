@@ -8960,3 +8960,1620 @@ input[type="number"] {
     font-size: 11.5px;
     color: var(--ls-text-muted);
 }
+
+/* ==================== 独立蓝牙 BLE 调试工作台 ==================== */
+
+.ls-ble-window {
+    display: flex;
+    width: 100%;
+    height: 100vh;
+    overflow: hidden;
+    background: var(--ls-bg-canvas);
+    color: var(--ls-text-primary);
+}
+
+.ls-ble-shell {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    background: var(--ls-bg-canvas);
+}
+
+.ls-ble-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 14px;
+    background: var(--ls-bg-surface);
+    border-bottom: 1px solid var(--ls-border);
+    flex-shrink: 0;
+}
+
+.ls-ble-topbar-left,
+.ls-ble-topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex-wrap: wrap;
+}
+
+.ls-ble-status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--ls-bg-elevated);
+    color: var(--ls-text-secondary);
+    border: 1px solid var(--ls-border);
+}
+
+.ls-ble-status-badge.is-ready {
+    background: var(--ls-rx-soft);
+    color: var(--ls-rx);
+    border-color: transparent;
+}
+
+.ls-ble-status-badge.is-warn {
+    background: var(--ls-warn-soft);
+    color: var(--ls-warn);
+    border-color: transparent;
+}
+
+.ls-ble-status-badge.is-error {
+    background: var(--ls-danger-soft);
+    color: var(--ls-danger-text);
+    border-color: transparent;
+}
+
+.ls-ble-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+.ls-ble-dev-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--ls-text-primary);
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ls-ble-adapter-desc {
+    font-size: 12px;
+    color: var(--ls-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ls-ble-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    background: var(--ls-bg-elevated);
+    color: var(--ls-text-secondary);
+    border: 1px solid var(--ls-border);
+    cursor: pointer;
+}
+
+.ls-ble-chip:hover {
+    border-color: var(--ls-border-strong);
+    color: var(--ls-text-primary);
+}
+
+.ls-ble-chip.is-target {
+    background: var(--ls-accent-soft);
+    color: var(--ls-accent);
+    border-color: var(--ls-accent-ring);
+    font-weight: 600;
+    cursor: default;
+}
+
+.ls-ble-toast {
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    background: var(--ls-rx-soft);
+    color: var(--ls-rx);
+}
+
+.ls-ble-connecting-pill {
+    font-size: 12px;
+    color: var(--ls-accent);
+    font-weight: 500;
+}
+
+.ls-ble-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 14px;
+    font-size: 12.5px;
+    border-bottom: 1px solid var(--ls-border);
+    flex-shrink: 0;
+}
+
+.ls-ble-banner.is-warn {
+    background: var(--ls-warn-soft);
+    color: var(--ls-warn);
+}
+
+.ls-ble-banner.is-error {
+    background: var(--ls-danger-soft);
+    color: var(--ls-danger-text);
+}
+
+.ls-ble-workspace {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.ls-ble-left-pane {
+    width: clamp(270px, 38%, 400px);
+    min-width: 260px;
+    max-width: 46%;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--ls-bg-surface);
+    border-right: 1px solid var(--ls-border);
+}
+
+.ls-ble-right-pane {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--ls-bg-canvas);
+}
+
+@media (max-width: 720px) {
+    .ls-ble-workspace {
+        flex-direction: column;
+    }
+
+    .ls-ble-left-pane {
+        width: 100%;
+        min-width: 0;
+        max-width: 100%;
+        height: 46%;
+        border-right: none;
+        border-bottom: 1px solid var(--ls-border);
+    }
+}
+
+.ls-ble-pane-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px 8px;
+    flex-shrink: 0;
+}
+
+.ls-ble-pane-title-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.ls-ble-pane-title-group h3 {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--ls-text-primary);
+}
+
+.ls-ble-pane-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.ls-ble-count-pill {
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    background: var(--ls-bg-elevated);
+    color: var(--ls-text-secondary);
+}
+
+.ls-ble-filter-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 0 12px 10px;
+    border-bottom: 1px solid var(--ls-border);
+    flex-shrink: 0;
+}
+
+.ls-ble-search-input {
+    width: 100%;
+    height: 30px;
+    font-size: 12.5px;
+}
+
+.ls-ble-filter-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.ls-ble-select {
+    height: 28px;
+    padding: 0 8px;
+    font-size: 12px;
+    width: auto;
+}
+
+.ls-ble-scroll-area {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ls-ble-empty-state {
+    margin: auto;
+    text-align: center;
+    padding: 28px 18px;
+    max-width: 340px;
+}
+
+.ls-ble-empty-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--ls-text-secondary);
+    margin-bottom: 6px;
+}
+
+.ls-ble-empty-sub {
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--ls-text-muted);
+}
+
+/* 扫描设备卡片 */
+
+.ls-ble-dev-card {
+    flex-shrink: 0;
+    background: var(--ls-bg-canvas);
+    border: 1px solid var(--ls-border);
+    border-radius: 9px;
+    padding: 9px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.ls-ble-dev-card:hover {
+    border-color: var(--ls-border-strong);
+}
+
+.ls-ble-dev-main {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.ls-ble-rssi-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    flex-shrink: 0;
+    gap: 2px;
+}
+
+.ls-ble-signal-bars {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 13px;
+}
+
+.ls-ble-signal-bars .ls-bar {
+    width: 3px;
+    border-radius: 1.5px;
+    background: var(--ls-border-strong);
+}
+
+.ls-ble-signal-bars .ls-bar.b1 { height: 4px; }
+.ls-ble-signal-bars .ls-bar.b2 { height: 7px; }
+.ls-ble-signal-bars .ls-bar.b3 { height: 10px; }
+.ls-ble-signal-bars .ls-bar.b4 { height: 13px; }
+.ls-ble-signal-bars .ls-bar.is-on { background: var(--ls-rx); }
+
+.ls-ble-rssi-num {
+    font-size: 10.5px;
+    color: var(--ls-text-muted);
+}
+
+.ls-ble-dev-info {
+    flex: 1;
+    min-width: 0;
+}
+
+.ls-ble-dev-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ls-text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ls-ble-dev-name.is-muted {
+    color: var(--ls-text-muted);
+    font-weight: 500;
+}
+
+.ls-ble-dev-meta {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    color: var(--ls-text-secondary);
+    margin-top: 2px;
+    flex-wrap: wrap;
+}
+
+.ls-ble-meta-dot {
+    color: var(--ls-text-muted);
+}
+
+.ls-ble-tag-muted {
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--ls-bg-elevated);
+    color: var(--ls-text-muted);
+    font-size: 10.5px;
+}
+
+.ls-ble-connect-btn {
+    flex-shrink: 0;
+    padding: 4px 11px;
+    font-size: 12px;
+}
+
+.ls-ble-dev-adv-toggle-row {
+    padding-left: 48px;
+}
+
+.ls-ble-link-btn {
+    background: none;
+    border: none;
+    padding: 0;
+    font-size: 11.5px;
+    color: var(--ls-text-secondary);
+    cursor: pointer;
+}
+
+.ls-ble-link-btn:hover {
+    color: var(--ls-accent);
+}
+
+.ls-ble-adv-details {
+    margin-left: 48px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: var(--ls-bg-elevated);
+    font-size: 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.ls-ble-adv-row {
+    display: flex;
+    gap: 8px;
+    line-height: 1.4;
+    word-break: break-all;
+}
+
+.ls-ble-adv-key {
+    color: var(--ls-text-muted);
+    flex-shrink: 0;
+    min-width: 68px;
+}
+
+.ls-ble-adv-val {
+    color: var(--ls-text-primary);
+    cursor: pointer;
+}
+
+.ls-ble-adv-val:hover {
+    color: var(--ls-accent);
+}
+
+/* GATT 服务与特征树 */
+
+.ls-ble-svc-card {
+    flex-shrink: 0;
+    border: 1px solid var(--ls-border);
+    border-radius: 9px;
+    background: var(--ls-bg-canvas);
+    overflow: hidden;
+}
+
+.ls-ble-svc-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    background: var(--ls-bg-elevated);
+    cursor: pointer;
+    user-select: none;
+}
+
+.ls-ble-svc-head:hover {
+    background: var(--ls-bg-hover);
+}
+
+.ls-ble-chevron {
+    font-size: 11px;
+    color: var(--ls-text-muted);
+    width: 12px;
+    text-align: center;
+    flex-shrink: 0;
+}
+
+.ls-ble-svc-title-wrap {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.ls-ble-svc-name {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--ls-text-primary);
+}
+
+.ls-ble-svc-count {
+    font-size: 11px;
+    color: var(--ls-text-muted);
+}
+
+.ls-ble-uuid-pill {
+    padding: 1px 6px;
+    border-radius: 5px;
+    border: 1px solid var(--ls-border);
+    background: var(--ls-bg-surface);
+    color: var(--ls-text-secondary);
+    font-size: 10.5px;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.ls-ble-uuid-pill:hover {
+    border-color: var(--ls-accent);
+    color: var(--ls-accent);
+}
+
+.ls-ble-char-list {
+    display: flex;
+    flex-direction: column;
+}
+
+.ls-ble-char-row {
+    padding: 8px 10px;
+    border-top: 1px solid var(--ls-border);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    background: var(--ls-bg-surface);
+}
+
+.ls-ble-char-row.is-target {
+    background: var(--ls-accent-soft);
+}
+
+.ls-ble-char-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.ls-ble-char-name-group {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    flex: 1;
+}
+
+.ls-ble-char-name,
+.ls-ble-char-alias {
+    font-size: 12.5px;
+    color: var(--ls-text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ls-ble-char-subname {
+    font-size: 11px;
+    color: var(--ls-text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ls-ble-alias-btn {
+    border: none;
+    background: transparent;
+    color: var(--ls-text-muted);
+    font-size: 11.5px;
+    cursor: pointer;
+    padding: 0 3px;
+    border-radius: 4px;
+}
+
+.ls-ble-alias-btn:hover {
+    background: var(--ls-bg-hover);
+    color: var(--ls-accent);
+}
+
+.ls-ble-alias-input {
+    height: 24px;
+    font-size: 12px;
+    padding: 2px 6px;
+    flex: 1;
+}
+
+.ls-ble-char-ops {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.ls-ble-prop-list {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.ls-ble-prop {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 700;
+    background: var(--ls-bg-elevated);
+    color: var(--ls-text-secondary);
+}
+
+.ls-ble-prop.is-r { background: rgba(124, 58, 237, 0.12); color: #7C3AED; }
+.ls-ble-prop.is-w,
+.ls-ble-prop.is-wnr { background: var(--ls-tx-soft); color: var(--ls-tx); }
+.ls-ble-prop.is-n,
+.ls-ble-prop.is-i { background: var(--ls-rx-soft); color: var(--ls-rx); }
+
+.ls-ble-char-btns {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.ls-ble-mini-btn {
+    padding: 2px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--ls-border);
+    background: var(--ls-bg-canvas);
+    color: var(--ls-text-secondary);
+    font-size: 11.5px;
+    cursor: pointer;
+    transition: all 0.12s ease;
+}
+
+.ls-ble-mini-btn:hover:not(:disabled) {
+    border-color: var(--ls-border-strong);
+    color: var(--ls-text-primary);
+    background: var(--ls-bg-hover);
+}
+
+.ls-ble-mini-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.ls-ble-mini-btn.is-notify-on {
+    background: var(--ls-rx-soft);
+    color: var(--ls-rx);
+    border-color: transparent;
+    font-weight: 600;
+}
+
+.ls-ble-mini-btn.is-target-on {
+    background: var(--ls-accent);
+    color: var(--ls-accent-fg);
+    border-color: transparent;
+    font-weight: 600;
+}
+
+.ls-ble-char-lastval {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 7px;
+    border-radius: 5px;
+    background: var(--ls-bg-elevated);
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.ls-ble-lastval-text {
+    color: var(--ls-text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ls-ble-lastval-meta {
+    color: var(--ls-text-muted);
+    flex-shrink: 0;
+    font-size: 10.5px;
+}
+
+/* 右侧日志流与发送区 */
+
+.ls-ble-log-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    background: var(--ls-bg-surface);
+    border-bottom: 1px solid var(--ls-border);
+    flex-shrink: 0;
+    flex-wrap: wrap;
+}
+
+.ls-ble-log-toolbar-left,
+.ls-ble-log-toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.ls-ble-seg {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 7px;
+    background: var(--ls-bg-elevated);
+    border: 1px solid var(--ls-border);
+}
+
+.ls-ble-seg-btn {
+    border: none;
+    background: transparent;
+    color: var(--ls-text-secondary);
+    padding: 2px 9px;
+    border-radius: 5px;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.ls-ble-seg-btn.is-active {
+    background: var(--ls-bg-surface);
+    color: var(--ls-text-primary);
+    box-shadow: var(--ls-shadow-sm);
+    font-weight: 600;
+}
+
+.ls-ble-seg-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+
+.ls-ble-traffic {
+    font-size: 11.5px;
+    color: var(--ls-text-muted);
+    margin-right: 4px;
+}
+
+.ls-ble-log-stream {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.ls-ble-log-row {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+    padding: 3px 7px;
+    border-radius: 5px;
+    word-break: break-all;
+}
+
+.ls-ble-log-row:hover {
+    background: var(--ls-row-hover);
+}
+
+.ls-ble-log-row.is-sys {
+    color: var(--ls-text-muted);
+    font-size: 12px;
+}
+
+.ls-ble-log-time {
+    color: var(--ls-text-muted);
+    flex-shrink: 0;
+    font-size: 11.5px;
+}
+
+.ls-ble-log-dir {
+    flex-shrink: 0;
+    min-width: 34px;
+    text-align: center;
+    padding: 0 5px;
+    border-radius: 4px;
+    font-size: 10.5px;
+    font-weight: 700;
+}
+
+.ls-ble-log-dir.is-rx { background: var(--ls-rx-soft); color: var(--ls-rx); }
+.ls-ble-log-dir.is-tx { background: var(--ls-tx-soft); color: var(--ls-tx); }
+.ls-ble-log-dir.is-read { background: rgba(124, 58, 237, 0.12); color: #7C3AED; }
+.ls-ble-log-dir.is-sys { background: var(--ls-bg-elevated); color: var(--ls-text-muted); }
+
+.ls-ble-log-char {
+    flex-shrink: 0;
+    padding: 0 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.ls-ble-c0 { background: rgba(37, 99, 235, 0.11); color: #2563EB; }
+.ls-ble-c1 { background: rgba(5, 150, 105, 0.12); color: #059669; }
+.ls-ble-c2 { background: rgba(124, 58, 237, 0.12); color: #7C3AED; }
+.ls-ble-c3 { background: rgba(217, 119, 6, 0.13); color: #B45309; }
+.ls-ble-c4 { background: rgba(219, 39, 119, 0.12); color: #DB2777; }
+.ls-ble-c5 { background: rgba(13, 148, 136, 0.12); color: #0D9488; }
+
+.ls-ble-log-len {
+    flex-shrink: 0;
+    font-size: 11px;
+    color: var(--ls-text-muted);
+}
+
+.ls-ble-log-payload {
+    flex: 1;
+    color: var(--ls-text-primary);
+    white-space: pre-wrap;
+}
+
+.ls-ble-log-row.is-tx .ls-ble-log-payload {
+    color: var(--ls-tx-body);
+}
+
+.ls-ble-log-row.is-sys .ls-ble-log-payload {
+    color: var(--ls-text-secondary);
+}
+
+/* 底部发送区 */
+
+.ls-ble-send-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 9px 12px 10px;
+    background: var(--ls-bg-surface);
+    border-top: 1px solid var(--ls-border);
+    flex-shrink: 0;
+}
+
+.ls-ble-send-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.ls-ble-target-info {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.ls-ble-target-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ls-text-secondary);
+}
+
+.ls-ble-target-sub,
+.ls-ble-target-placeholder {
+    font-size: 12px;
+    color: var(--ls-text-muted);
+}
+
+.ls-ble-send-mode-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.ls-ble-send-input {
+    width: 100%;
+    resize: vertical;
+    min-height: 60px;
+    max-height: 150px;
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.ls-ble-send-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.ls-ble-send-opts {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.ls-ble-send-err {
+    font-size: 11.5px;
+    color: var(--ls-danger-text);
+}
+
+.ls-ble-send-meta {
+    font-size: 11.5px;
+    color: var(--ls-text-muted);
+}
+
+.ls-ble-send-btn {
+    min-width: 74px;
+    padding: 5px 14px;
+}
+
+/* 独立窗口占位页 */
+
+.ls-ble-detached-placeholder {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--ls-bg-canvas);
+}
+
+.ls-ble-placeholder-card {
+    max-width: 420px;
+    padding: 26px 28px;
+    border-radius: 14px;
+    background: var(--ls-bg-surface);
+    border: 1px solid var(--ls-border);
+    box-shadow: var(--ls-shadow-sm);
+    text-align: center;
+}
+
+.ls-ble-placeholder-card h3 {
+    margin: 0 0 8px;
+    font-size: 15px;
+    color: var(--ls-text-primary);
+}
+
+.ls-ble-placeholder-card p {
+    margin: 0 0 18px;
+    font-size: 12.5px;
+    line-height: 1.6;
+    color: var(--ls-text-secondary);
+}
+
+.ls-ble-placeholder-actions {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+}
+
+/* 扫描列表极简 全部设备 | 收藏设备 Tab 栏 */
+
+.ls-ble-scan-tabs {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 12px;
+    height: 34px;
+    background: var(--ls-bg-surface);
+    border-bottom: 1px solid var(--ls-border);
+    flex-shrink: 0;
+}
+
+.ls-ble-scan-tab {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 34px;
+    padding: 0 2px;
+    border: none;
+    background: transparent;
+    color: var(--ls-text-muted);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: color 0.14s ease;
+}
+
+.ls-ble-scan-tab:hover {
+    color: var(--ls-text-primary);
+}
+
+.ls-ble-scan-tab.is-active {
+    color: var(--ls-accent);
+    font-weight: 700;
+}
+
+.ls-ble-scan-tab.is-active::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    border-radius: 2px 2px 0 0;
+    background: var(--ls-accent);
+}
+
+.ls-ble-scan-tab-sep {
+    color: var(--ls-border-strong);
+    font-size: 12px;
+    user-select: none;
+}
+
+.ls-ble-tab-count {
+    font-size: 11px;
+    color: var(--ls-text-muted);
+    font-weight: 500;
+}
+
+.ls-ble-scan-tab.is-active .ls-ble-tab-count {
+    color: var(--ls-accent);
+}
+
+/* 卡片内精简广播摘要（最多 2 行，超出省略号） */
+
+.ls-ble-adv-preview {
+    margin-left: 48px;
+    padding: 4px 7px;
+    border-radius: 6px;
+    background: var(--ls-bg-elevated);
+    color: var(--ls-text-secondary);
+    font-size: 11px;
+    line-height: 1.45;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    word-break: normal;
+    overflow-wrap: break-word;
+    cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease;
+}
+
+.ls-ble-adv-preview:hover {
+    background: var(--ls-bg-hover);
+    color: var(--ls-text-primary);
+}
+
+/* 卡片置顶、收藏与底部操作条 */
+
+.ls-ble-dev-card.is-pinned {
+    border-left: 3px solid var(--ls-accent);
+}
+
+.ls-ble-dev-card.is-offline {
+    opacity: 0.72;
+}
+
+.ls-ble-dev-name-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.ls-ble-pin-tag {
+    flex-shrink: 0;
+    padding: 0 5px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 600;
+    background: var(--ls-accent-soft);
+    color: var(--ls-accent);
+}
+
+.ls-ble-match-pill {
+    flex-shrink: 0;
+    padding: 0 5px;
+    height: 17px;
+    border-radius: 4px;
+    border: 1px solid var(--ls-border);
+    background: var(--ls-bg-elevated);
+    color: var(--ls-text-secondary);
+    font-size: 10px;
+    cursor: pointer;
+    transition: all 0.12s ease;
+}
+
+.ls-ble-match-pill:hover:not(:disabled) {
+    border-color: var(--ls-accent);
+    color: var(--ls-accent);
+}
+
+.ls-ble-match-pill.is-name {
+    background: var(--ls-rx-soft);
+    border-color: transparent;
+    color: var(--ls-rx);
+    font-weight: 600;
+}
+
+.ls-ble-match-pill:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.ls-ble-left-mode-tabs {
+    background: var(--ls-bg-elevated);
+}
+
+/* 常驻 nRF Connect 风格会话 Tab 栏（扫描 + 已连接设备 名称上/MAC下，横向可扩多连接） */
+
+.ls-ble-session-tabs {
+    display: flex;
+    align-items: stretch;
+    gap: 2px;
+    padding: 4px 8px 0;
+    background: var(--ls-bg-elevated);
+    border-bottom: 1px solid var(--ls-border);
+    overflow-x: auto;
+    flex-shrink: 0;
+}
+
+.ls-ble-session-tab {
+    position: relative;
+    display: inline-flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    min-width: 78px;
+    max-width: 196px;
+    padding: 5px 10px 6px;
+    border: none;
+    border-radius: 7px 7px 0 0;
+    background: transparent;
+    color: var(--ls-text-secondary);
+    cursor: pointer;
+    flex-shrink: 0;
+    text-align: left;
+    transition: background 0.12s ease, color 0.12s ease;
+}
+
+.ls-ble-session-tab.is-device {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding-right: 6px;
+}
+
+.ls-ble-session-tab:hover {
+    background: var(--ls-bg-hover);
+    color: var(--ls-text-primary);
+}
+
+.ls-ble-session-tab.is-active {
+    background: var(--ls-bg-surface);
+    color: var(--ls-accent);
+}
+
+.ls-ble-session-tab.is-active::after {
+    content: "";
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    bottom: 0;
+    height: 2px;
+    border-radius: 2px 2px 0 0;
+    background: var(--ls-accent);
+}
+
+.ls-ble-st-body {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+}
+
+.ls-ble-st-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12.5px;
+    font-weight: 700;
+    line-height: 1.25;
+    max-width: 100%;
+    color: var(--ls-text-primary);
+}
+
+.ls-ble-session-tab.is-active .ls-ble-st-title {
+    color: var(--ls-accent);
+}
+
+.ls-ble-st-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ls-ble-st-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ls-rx);
+    flex-shrink: 0;
+}
+
+.ls-ble-st-sub {
+    font-size: 10px;
+    line-height: 1.25;
+    color: var(--ls-text-muted);
+    margin-top: 1px;
+    white-space: nowrap;
+}
+
+.ls-ble-st-close {
+    border: none;
+    background: transparent;
+    color: var(--ls-text-muted);
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.ls-ble-st-close:hover:not(:disabled) {
+    background: var(--ls-danger-soft);
+    color: var(--ls-danger-text);
+}
+
+.ls-ble-dev-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-left: 48px;
+    padding-top: 2px;
+}
+
+.ls-ble-dev-foot-left,
+.ls-ble-dev-foot-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.ls-ble-card-icon-btn {
+    border: 1px solid var(--ls-border);
+    background: var(--ls-bg-surface);
+    color: var(--ls-text-muted);
+    font-size: 11px;
+    padding: 1px 7px;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: all 0.12s ease;
+}
+
+.ls-ble-card-icon-btn:hover {
+    border-color: var(--ls-border-strong);
+    color: var(--ls-text-primary);
+}
+
+.ls-ble-card-icon-btn.is-active {
+    background: var(--ls-accent-soft);
+    border-color: var(--ls-accent-ring);
+    color: var(--ls-accent);
+    font-weight: 600;
+}
+
+.ls-ble-card-icon-btn.is-fav {
+    background: var(--ls-warn-soft);
+    border-color: transparent;
+    color: var(--ls-warn);
+    font-weight: 600;
+}
+
+/* 广播详情独立窗口与 LKV 表格（对标 nRF Connect） */
+
+.ls-ble-adv-window {
+    display: flex;
+    width: 100%;
+    height: 100vh;
+    overflow: hidden;
+    background: var(--ls-bg-canvas);
+    color: var(--ls-text-primary);
+}
+
+.ls-ble-adv-win-shell {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+}
+
+.ls-ble-adv-modal {
+    width: min(860px, 92vw);
+    max-height: 86vh;
+    display: flex;
+    flex-direction: column;
+    border-radius: 14px;
+    background: var(--ls-bg-surface);
+    border: 1px solid var(--ls-border);
+    box-shadow: var(--ls-shadow-md);
+    overflow: hidden;
+}
+
+.ls-ble-modal-head-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.ls-ble-adv-modal-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 14px 18px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.ls-ble-adv-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.ls-ble-adv-kpi {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--ls-bg-canvas);
+    border: 1px solid var(--ls-border);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.ls-ble-adv-kpi-label {
+    font-size: 11px;
+    color: var(--ls-text-muted);
+}
+
+.ls-ble-adv-kpi strong {
+    font-size: 12.5px;
+    color: var(--ls-text-primary);
+}
+
+.ls-ble-lkv-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ls-ble-lkv-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.ls-ble-lkv-head h4 {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ls-text-primary);
+}
+
+.ls-ble-raw-hex-box {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--ls-bg-elevated);
+    border: 1px solid var(--ls-border);
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: var(--ls-text-primary);
+    word-break: normal;
+    overflow-wrap: break-word;
+}
+
+.ls-ble-lkv-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    border: 1px solid var(--ls-border);
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+.ls-ble-lkv-table th {
+    text-align: left;
+    padding: 7px 9px;
+    background: var(--ls-bg-elevated);
+    color: var(--ls-text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+    border-bottom: 1px solid var(--ls-border);
+}
+
+.ls-ble-lkv-table td {
+    padding: 7px 9px;
+    border-bottom: 1px solid var(--ls-border);
+    vertical-align: top;
+    line-height: 1.45;
+}
+
+.ls-ble-lkv-table tr:last-child td {
+    border-bottom: none;
+}
+
+.ls-ble-lkv-table .col-len {
+    width: 78px;
+    white-space: nowrap;
+    color: var(--ls-text-secondary);
+}
+
+.ls-ble-lkv-table .col-len small {
+    color: var(--ls-text-muted);
+    margin-left: 2px;
+}
+
+.ls-ble-lkv-table .col-key {
+    width: 72px;
+    white-space: nowrap;
+    font-weight: 700;
+    color: var(--ls-accent);
+}
+
+.ls-ble-lkv-table .col-val {
+    width: 36%;
+    word-break: normal;
+    overflow-wrap: break-word;
+    color: var(--ls-text-primary);
+    cursor: pointer;
+}
+
+.ls-ble-lkv-table .col-val:hover {
+    color: var(--ls-accent);
+}
+
+.ls-ble-lkv-table .col-note strong {
+    display: block;
+    font-size: 12px;
+    color: var(--ls-text-primary);
+}
+
+.ls-ble-lkv-anno {
+    font-size: 11.5px;
+    color: var(--ls-text-secondary);
+    margin-top: 2px;
+}
+
+.ls-ble-lkv-empty {
+    padding: 12px;
+    border-radius: 8px;
+    background: var(--ls-bg-canvas);
+    color: var(--ls-text-muted);
+    font-size: 12px;
+    text-align: center;
+}
+
+/* Wireshark 风格时间差、分片徽章与下方 HEX/ASCII 明细区 */
+
+.ls-ble-log-row {
+    cursor: pointer;
+}
+
+.ls-ble-log-row.is-selected {
+    background: var(--ls-accent-soft);
+}
+
+.ls-ble-log-delta {
+    flex-shrink: 0;
+    min-width: 48px;
+    text-align: right;
+    font-size: 11px;
+    color: var(--ls-text-muted);
+}
+
+.ls-ble-chunk-pill {
+    flex-shrink: 0;
+    padding: 0 5px;
+    border-radius: 4px;
+    font-size: 10.5px;
+    background: var(--ls-warn-soft);
+    color: var(--ls-warn);
+    font-weight: 600;
+}
+
+.ls-ble-inspector {
+    border-top: 1px solid var(--ls-border);
+    background: var(--ls-bg-surface);
+    display: flex;
+    flex-direction: column;
+    max-height: 175px;
+    flex-shrink: 0;
+}
+
+.ls-ble-inspector-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 12px;
+    background: var(--ls-bg-elevated);
+    border-bottom: 1px solid var(--ls-border);
+    flex-wrap: wrap;
+}
+
+.ls-ble-inspector-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--ls-text-secondary);
+    flex-wrap: wrap;
+}
+
+.ls-ble-inspector-meta strong {
+    color: var(--ls-text-primary);
+}
+
+.ls-ble-inspector-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+}
+
+.ls-ble-hexdump {
+    overflow-y: auto;
+    padding: 6px 12px;
+    font-size: 11.5px;
+    line-height: 1.5;
+}
+
+.ls-ble-hexdump-row {
+    display: flex;
+    gap: 14px;
+    white-space: pre;
+}
+
+.ls-ble-hd-off {
+    color: var(--ls-text-muted);
+}
+
+.ls-ble-hd-hex {
+    color: var(--ls-text-primary);
+}
+
+.ls-ble-hd-asc {
+    color: var(--ls-accent);
+}
+
+/* 统一风格发送输入卡 */
+
+.ls-ble-send-box.is-invalid {
+    border-color: var(--ls-danger);
+}
+
+.ls-ble-row-inspect-btn {
+    flex-shrink: 0;
+    margin-left: auto;
+    padding: 0 6px;
+    height: 19px;
+    border-radius: 4px;
+    border: 1px solid var(--ls-border);
+    background: var(--ls-bg-surface);
+    color: var(--ls-text-muted);
+    font-size: 10.5px;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.ls-ble-log-row:hover .ls-ble-row-inspect-btn,
+.ls-ble-log-row.is-selected .ls-ble-row-inspect-btn {
+    opacity: 1;
+}
+
+.ls-ble-row-inspect-btn:hover {
+    border-color: var(--ls-accent);
+    color: var(--ls-accent);
+}
+
+.ls-ble-kpi-wide {
+    grid-column: span 3;
+}
+
+.ls-ble-uuid-text {
+    word-break: break-all;
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.ls-ble-chunk-tabs {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.ls-ble-hexdump-box {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    overflow-x: auto;
+}

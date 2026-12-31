@@ -23,6 +23,23 @@
             </button>
 
             <button type="button"
+                    class="ls-rail-btn @(!BleWindows.IsOpen && _activePage == AppPage.Ble ? "is-active" : string.Empty) @(BleWindows.IsOpen ? "is-detached" : string.Empty)"
+                    title="@(BleWindows.IsOpen ? "蓝牙 BLE 调试（已在独立窗口打开，点击聚焦）" : "蓝牙 BLE 调试")"
+                    aria-label="蓝牙 BLE 调试"
+                    @onclick="SelectBlePage">
+                <span class="ls-rail-ws-icon-wrap">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5" />
+                    </svg>
+                    @if (BleWindows.IsOpen)
+                    {
+                        <span class="ls-rail-ws-detached-badge" aria-hidden="true">↗</span>
+                    }
+                </span>
+                <span class="ls-rail-label">蓝牙</span>
+            </button>
+
+            <button type="button"
                     class="ls-rail-btn @(_activePage == AppPage.Toolbox ? "is-active" : string.Empty)"
                     title="实用工具箱（CRC / HEX / 时间戳 / JSON / Bit）"
                     aria-label="实用工具箱"
@@ -159,6 +176,26 @@
             <TerminalView Settings="_settings" IsVisible="@(_activePage == AppPage.Terminal)" />
         </div>
 
+        @if (!BleWindows.IsOpen)
+        {
+            <div class="ls-pane @(_activePage == AppPage.Ble ? string.Empty : "ls-pane-hidden")">
+                <BleView IsDetachedWindow="false" OnPopOutRequested="PopOutBleWindow" />
+            </div>
+        }
+        else if (_activePage == AppPage.Ble)
+        {
+            <div class="ls-pane ls-ble-detached-placeholder">
+                <div class="ls-ble-placeholder-card">
+                    <h3>蓝牙 BLE 调试已在独立窗口打开</h3>
+                    <p>可与主终端或画板并排调试；点击「贴回主窗口」可无损回到这里且不断开当前连接。</p>
+                    <div class="ls-ble-placeholder-actions">
+                        <button type="button" class="ls-btn-subtle is-accent" @onclick="() => BleWindows.OpenOrActivate()">聚焦独立窗口</button>
+                        <button type="button" class="ls-btn-subtle" @onclick="() => BleWindows.DockToMain()">↙ 贴回主窗口</button>
+                    </div>
+                </div>
+            </div>
+        }
+
         <div class="ls-pane @(_activePage == AppPage.Toolbox ? string.Empty : "ls-pane-hidden")">
             <ToolboxView IsVisible="@(_activePage == AppPage.Toolbox)" />
         </div>
@@ -266,6 +303,7 @@
     private enum AppPage
     {
         Terminal,
+        Ble,
         Toolbox,
         Protocol,
         Dashboard,
@@ -284,6 +322,9 @@
 
     [Inject]
     private IDetachedWindowService DetachedWindows { get; set; } = default!;
+
+    [Inject]
+    private IBleWindowService BleWindows { get; set; } = default!;
 
     [Inject]
     private WorkspaceChannelManager ChannelManager { get; set; } = default!;
@@ -318,6 +359,8 @@
         _settings.Changed += HandleSettingsChanged;
         WorkspaceState.Changed += HandleWorkspaceStateChanged;
         DetachedWindows.Changed += HandleDetachedWindowsChanged;
+        BleWindows.Changed += HandleBleWindowChanged;
+        BleWindows.DockedToMain += HandleBleDockedToMain;
         UpdateService.StateChanged += HandleUpdateStateChanged;
 
         try
@@ -750,12 +793,68 @@
         }
     }
 
+    private void SelectBlePage()
+    {
+        _isCreateMenuOpen = false;
+        if (BleWindows.IsOpen)
+        {
+            BleWindows.OpenOrActivate();
+            return;
+        }
+
+        if (_settings.Ble.PopoutPreferred && BleWindows.IsSupported)
+        {
+            BleWindows.OpenOrActivate();
+            return;
+        }
+
+        _activePage = AppPage.Ble;
+    }
+
+    private void PopOutBleWindow()
+    {
+        if (!BleWindows.IsSupported)
+        {
+            return;
+        }
+
+        _settings.Ble.PopoutPreferred = true;
+        _settings.NotifyChanged();
+        BleWindows.OpenOrActivate();
+    }
+
+    private void HandleBleDockedToMain()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(() =>
+        {
+            _settings.Ble.PopoutPreferred = false;
+            _settings.NotifyChanged();
+            _activePage = AppPage.Ble;
+            StateHasChanged();
+        });
+    }
+
+    private void HandleBleWindowChanged()
+    {
+        if (!_disposed)
+        {
+            _ = InvokeAsync(StateHasChanged);
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         _disposed = true;
         _settings.Changed -= HandleSettingsChanged;
         WorkspaceState.Changed -= HandleWorkspaceStateChanged;
         DetachedWindows.Changed -= HandleDetachedWindowsChanged;
+        BleWindows.Changed -= HandleBleWindowChanged;
+        BleWindows.DockedToMain -= HandleBleDockedToMain;
         UpdateService.StateChanged -= HandleUpdateStateChanged;
         _saveDebounceCts?.Cancel();
         _saveDebounceCts?.Dispose();

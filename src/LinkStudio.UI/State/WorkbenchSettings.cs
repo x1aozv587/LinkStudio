@@ -63,6 +63,7 @@ namespace LinkStudio.UI.State
         public bool WindowMaximized { get; set; }
         public WindowBoundsConfig? PresetWindowBounds { get; set; }
         public WindowBoundsConfig? FilterWindowBounds { get; set; }
+        public WindowBoundsConfig? BleWindowBounds { get; set; }
 
         // 记住终端上次停留的设备模式页（Serial / UsbHid / VirtualMcu / LogReplay）
         public string LastTerminalMode { get; set; } = "Serial";
@@ -122,6 +123,115 @@ namespace LinkStudio.UI.State
     }
 
     /// <summary>
+    /// 蓝牙 BLE 调试工作区偏好设置（独立窗口弹出记忆、收藏列表与置顶列表）。
+    /// </summary>
+    public sealed class BleWorkspaceSettings
+    {
+        public bool PopoutPreferred { get; set; }
+        public List<BleFavoriteDeviceConfig> Favorites { get; set; } = [];
+        public List<string> PinnedAddresses { get; set; } = [];
+
+        public bool IsFavorite(string addressText, string? name = null) =>
+            FindFavoriteIndex(addressText, name) >= 0;
+
+        public int FindFavoriteIndex(string addressText, string? name = null)
+        {
+            var normalizedAddr = addressText?.Trim() ?? string.Empty;
+            var normalizedName = name?.Trim() ?? string.Empty;
+            for (var i = 0; i < Favorites.Count; i++)
+            {
+                var f = Favorites[i];
+                if (f.MatchByName)
+                {
+                    if (!string.IsNullOrEmpty(normalizedName) &&
+                        string.Equals(f.Name, normalizedName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return i;
+                    }
+                }
+                else if (!string.IsNullOrEmpty(normalizedAddr) &&
+                         string.Equals(f.Address, normalizedAddr, StringComparison.OrdinalIgnoreCase))
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+
+        public bool IsPinnedInAll(string addressText) =>
+            PinnedAddresses.Any(a => string.Equals(a, addressText, StringComparison.OrdinalIgnoreCase));
+
+        public void ToggleFavorite(string addressText, string? displayName, bool preferMatchByName = false)
+        {
+            var normalized = addressText.Trim().ToUpperInvariant();
+            var cleanName = string.IsNullOrWhiteSpace(displayName) ? string.Empty : displayName.Trim();
+            var idx = FindFavoriteIndex(normalized, cleanName);
+            if (idx >= 0)
+            {
+                Favorites.RemoveAt(idx);
+            }
+            else
+            {
+                Favorites.Add(new BleFavoriteDeviceConfig
+                {
+                    Address = normalized,
+                    Name = cleanName,
+                    IsPinned = false,
+                    MatchByName = preferMatchByName && !string.IsNullOrEmpty(cleanName)
+                });
+            }
+        }
+
+        public void RemoveFavorite(BleFavoriteDeviceConfig fav)
+        {
+            Favorites.Remove(fav);
+        }
+
+        public void ToggleFavoriteMatchMode(BleFavoriteDeviceConfig fav)
+        {
+            if (!fav.MatchByName && string.IsNullOrWhiteSpace(fav.Name))
+            {
+                return;
+            }
+
+            fav.MatchByName = !fav.MatchByName;
+        }
+
+        public void UpdateFavoriteLiveInfo(BleFavoriteDeviceConfig fav, string? liveAddress, string? liveName)
+        {
+            if (!string.IsNullOrWhiteSpace(liveAddress))
+            {
+                fav.Address = liveAddress.Trim().ToUpperInvariant();
+            }
+
+            if (!string.IsNullOrWhiteSpace(liveName))
+            {
+                fav.Name = liveName.Trim();
+            }
+        }
+
+        public void ToggleFavoritePin(BleFavoriteDeviceConfig fav)
+        {
+            fav.IsPinned = !fav.IsPinned;
+        }
+
+        public void TogglePinInAll(string addressText)
+        {
+            var normalized = addressText.Trim().ToUpperInvariant();
+            var idx = PinnedAddresses.FindIndex(a => string.Equals(a, normalized, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0)
+            {
+                PinnedAddresses.RemoveAt(idx);
+            }
+            else
+            {
+                PinnedAddresses.Add(normalized);
+            }
+        }
+    }
+
+    /// <summary>
     /// 运行时共享设置容器：Studio 全局设置与串口工作区设置严格分离，并与 Core 的 AppsSettings 双向同步。
     /// </summary>
     public sealed class WorkbenchSettings
@@ -133,6 +243,7 @@ namespace LinkStudio.UI.State
 
         public StudioSettings Studio { get; } = new();
         public SerialWorkspaceSettings Serial { get; } = new();
+        public BleWorkspaceSettings Ble { get; } = new();
         public List<SendPresetConfig> SendPresets { get; private set; } = AppsSettings.CreateDefault().SendPreset;
 
         public event Action? Changed;
@@ -226,6 +337,7 @@ namespace LinkStudio.UI.State
             Studio.WindowMaximized = source.Studio.WindowMaximized;
             Studio.PresetWindowBounds = source.Studio.PresetWindowBounds;
             Studio.FilterWindowBounds = source.Studio.FilterWindowBounds;
+            Studio.BleWindowBounds = source.Studio.BleWindowBounds;
             if (!string.IsNullOrWhiteSpace(source.Studio.LastTerminalMode))
             {
                 Studio.LastTerminalMode = source.Studio.LastTerminalMode;
@@ -280,6 +392,26 @@ namespace LinkStudio.UI.State
                 Serial.HidAutoReconnect = source.Hid.AutoReconnect;
             }
 
+            if (source.Ble is not null)
+            {
+                Ble.PopoutPreferred = source.Ble.PopoutPreferred;
+                Ble.Favorites = source.Ble.Favorites?
+                    .Where(f => !string.IsNullOrWhiteSpace(f.Address) || !string.IsNullOrWhiteSpace(f.Name))
+                    .Select(f => new BleFavoriteDeviceConfig
+                    {
+                        Address = f.Address?.Trim().ToUpperInvariant() ?? string.Empty,
+                        Name = f.Name?.Trim() ?? string.Empty,
+                        IsPinned = f.IsPinned,
+                        MatchByName = f.MatchByName && !string.IsNullOrWhiteSpace(f.Name)
+                    })
+                    .ToList() ?? [];
+                Ble.PinnedAddresses = source.Ble.PinnedAddresses?
+                    .Where(a => !string.IsNullOrWhiteSpace(a))
+                    .Select(a => a.Trim().ToUpperInvariant())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList() ?? [];
+            }
+
             SendPresets = source.SendPreset is { Count: > 0 }
                 ? source.SendPreset
                 : AppsSettings.CreateDefault().SendPreset;
@@ -307,6 +439,7 @@ namespace LinkStudio.UI.State
                     WindowMaximized = Studio.WindowMaximized,
                     PresetWindowBounds = Studio.PresetWindowBounds,
                     FilterWindowBounds = Studio.FilterWindowBounds,
+                    BleWindowBounds = Studio.BleWindowBounds,
                     LastTerminalMode = Studio.LastTerminalMode
                 },
                 Connection = new SerialPortConfig
@@ -352,6 +485,20 @@ namespace LinkStudio.UI.State
                     ReportIdHex = Serial.HidReportIdHex,
                     TrimTrailingZeros = Serial.HidTrimTrailingZeros,
                     AutoReconnect = Serial.HidAutoReconnect
+                },
+                Ble = new BleConfig
+                {
+                    PopoutPreferred = Ble.PopoutPreferred,
+                    Favorites = Ble.Favorites
+                        .Select(f => new BleFavoriteDeviceConfig
+                        {
+                            Address = f.Address,
+                            Name = f.Name,
+                            IsPinned = f.IsPinned,
+                            MatchByName = f.MatchByName
+                        })
+                        .ToList(),
+                    PinnedAddresses = Ble.PinnedAddresses.ToList()
                 },
                 SendPreset = SendPresets
             };

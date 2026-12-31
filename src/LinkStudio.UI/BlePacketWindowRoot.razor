@@ -1,0 +1,149 @@
+@using LinkStudio.Core.Ble
+@implements IDisposable
+
+<div class="ls-app-shell ls-ble-adv-window" data-theme="@Settings.GetThemeKey()">
+    @{
+        var entry = Hub.InspectedLogId.HasValue ? Hub.GetLogById(Hub.InspectedLogId.Value) : null;
+    }
+
+    @if (entry is null || entry.Direction == BleLogDirection.Sys)
+    {
+        <div class="ls-ble-empty-state">
+            <div class="ls-ble-empty-title">未选中 BLE 数据包</div>
+            <div class="ls-ble-empty-sub">在 BLE 通信日志中单击任意一条数据行，此处将实时展示该包的元数据、MTU 分片与 HEX / ASCII 对照明细。</div>
+        </div>
+    }
+    else
+    {
+        var hasChunks = entry.SubChunks is { Count: > 1 };
+        var inspectPayload = hasChunks && _chunkIndex >= 0 && _chunkIndex < entry.SubChunks!.Count
+            ? entry.SubChunks[_chunkIndex]
+            : entry.Payload;
+        var dumpLines = BleAdvParser.BuildHexDump(inspectPayload);
+        var utf8Text = BleChunkHelper.FormatUtf8Safe(inspectPayload);
+        var svcUuidText = entry.ServiceUuid?.ToString("D").ToUpperInvariant() ?? "--";
+        var charUuidText = entry.CharacteristicUuid?.ToString("D").ToUpperInvariant() ?? "--";
+
+        <div class="ls-ble-adv-win-shell">
+            <header class="ls-ble-topbar">
+                <div class="ls-ble-topbar-left">
+                    <span class="ls-ble-log-dir @(entry.Direction == BleLogDirection.Rx ? "is-rx" : entry.Direction == BleLogDirection.Tx ? "is-tx" : "is-read")">
+                        @entry.Operation
+                    </span>
+                    <strong class="ls-ble-dev-title">@entry.CharacteristicLabel</strong>
+                    <span class="ls-ble-chip ls-mono">@entry.Timestamp.ToString("HH:mm:ss.fff")</span>
+                    <span class="ls-ble-chip ls-mono">+@(entry.DeltaMs)ms</span>
+                </div>
+            </header>
+
+            <div class="ls-ble-adv-modal-body">
+                <!-- 数据包元数据摘要（所有文本均可直接鼠标框选 Ctrl+C 复制） -->
+                <div class="ls-ble-adv-kpi-grid">
+                    <div class="ls-ble-adv-kpi">
+                        <span class="ls-ble-adv-kpi-label">操作类型 / 长度</span>
+                        <strong class="ls-mono">@entry.Operation · @inspectPayload.Length B</strong>
+                    </div>
+                    <div class="ls-ble-adv-kpi">
+                        <span class="ls-ble-adv-kpi-label">特征 Handle</span>
+                        <strong class="ls-mono">@(entry.AttributeHandle > 0 ? $"0x{entry.AttributeHandle:X4}" : "--")</strong>
+                    </div>
+                    <div class="ls-ble-adv-kpi">
+                        <span class="ls-ble-adv-kpi-label">距上一包间隔 (Δt)</span>
+                        <strong class="ls-mono">+@(entry.DeltaMs) ms</strong>
+                    </div>
+                    <div class="ls-ble-adv-kpi ls-ble-kpi-wide">
+                        <span class="ls-ble-adv-kpi-label">Service UUID</span>
+                        <strong class="ls-mono ls-ble-uuid-text">@svcUuidText</strong>
+                    </div>
+                    <div class="ls-ble-adv-kpi ls-ble-kpi-wide">
+                        <span class="ls-ble-adv-kpi-label">Characteristic UUID</span>
+                        <strong class="ls-mono ls-ble-uuid-text">@charUuidText</strong>
+                    </div>
+                </div>
+
+                @if (hasChunks)
+                {
+                    <div class="ls-ble-chunk-tabs">
+                        <button type="button"
+                                class="ls-ble-mini-btn @(_chunkIndex < 0 ? "is-target-on" : string.Empty)"
+                                @onclick="() => _chunkIndex = -1">
+                            完整逻辑包 (@entry.Payload.Length B)
+                        </button>
+                        @for (var i = 0; i < entry.SubChunks!.Count; i++)
+                        {
+                            var idx = i;
+                            <button type="button"
+                                    class="ls-ble-mini-btn @(_chunkIndex == idx ? "is-target-on" : string.Empty)"
+                                    @onclick="() => _chunkIndex = idx">
+                                MTU 分片 #@(idx + 1) (@entry.SubChunks[idx].Length B)
+                            </button>
+                        }
+                    </div>
+                }
+
+                <section class="ls-ble-lkv-section">
+                    <div class="ls-ble-lkv-head">
+                        <h4>HEX + ASCII 字节对照（@inspectPayload.Length 字节）</h4>
+                    </div>
+                    <div class="ls-ble-raw-hex-box ls-ble-hexdump-box ls-mono">
+                        @foreach (var line in dumpLines)
+                        {
+                            <div class="ls-ble-hexdump-row">
+                                <span class="ls-ble-hd-off">@line.OffsetHex</span>
+                                <span class="ls-ble-hd-hex">@line.HexColumns</span>
+                                <span class="ls-ble-hd-asc">@line.AsciiColumn</span>
+                            </div>
+                        }
+                    </div>
+                </section>
+
+                <section class="ls-ble-lkv-section">
+                    <div class="ls-ble-lkv-head">
+                        <h4>UTF-8 文本视图</h4>
+                    </div>
+                    <div class="ls-ble-raw-hex-box ls-mono">@(string.IsNullOrEmpty(utf8Text) ? "(空)" : utf8Text)</div>
+                </section>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    [Inject]
+    private BleSessionHub Hub { get; set; } = default!;
+
+    [Inject]
+    private WorkbenchSettings Settings { get; set; } = default!;
+
+    private int _chunkIndex = -1;
+    private bool _disposed;
+
+    protected override void OnInitialized()
+    {
+        Settings.Changed += HandleChanged;
+        Hub.InspectedLogChanged += HandleInspectedChanged;
+        Hub.LogChanged += HandleChanged;
+    }
+
+    private void HandleInspectedChanged()
+    {
+        _chunkIndex = -1;
+        HandleChanged();
+    }
+
+    private void HandleChanged()
+    {
+        if (!_disposed)
+        {
+            _ = InvokeAsync(StateHasChanged);
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Settings.Changed -= HandleChanged;
+        Hub.InspectedLogChanged -= HandleInspectedChanged;
+        Hub.LogChanged -= HandleChanged;
+    }
+}

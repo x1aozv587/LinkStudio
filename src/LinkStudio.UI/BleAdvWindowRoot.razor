@@ -1,0 +1,267 @@
+@using LinkStudio.Core.Ble
+@using Microsoft.JSInterop
+@implements IDisposable
+
+<div class="ls-app-shell ls-ble-adv-window" data-theme="@Settings.GetThemeKey()">
+    @{
+        var dev = _frozen ?? Hub.GetScannedDeviceByAddress(DeviceAddress);
+    }
+    @if (dev is null)
+    {
+        <div class="ls-ble-empty-state">
+            <div class="ls-ble-empty-title">暂无该设备的广播缓存</div>
+            <div class="ls-ble-empty-sub">可能已清空扫描列表；重新开始扫描收到广播后将自动恢复显示。</div>
+        </div>
+    }
+    else
+    {
+        var advRawBytes = BleAdvParser.BuildRawAdvBytes(dev.AdvSections);
+        var advRawHex = BleChunkHelper.ToHexString(advRawBytes);
+        var advRows = BleAdvParser.ParseSections(dev.AdvSections);
+
+        var scanRspBytes = BleAdvParser.BuildRawAdvBytes(dev.ScanRspSections);
+        var scanRspHex = BleChunkHelper.ToHexString(scanRspBytes);
+        var scanRspRows = BleAdvParser.ParseSections(dev.ScanRspSections);
+
+        <div class="ls-ble-adv-win-shell">
+            <header class="ls-ble-topbar">
+                <div class="ls-ble-topbar-left">
+                    <strong class="ls-ble-dev-title">@dev.DisplayName</strong>
+                    <button type="button"
+                            class="ls-ble-chip ls-mono"
+                            title="点击复制 MAC 地址"
+                            @onclick="() => CopyTextAsync(dev.AddressText, CopyLabelMac)">
+                        @dev.AddressText
+                    </button>
+                    <span class="ls-ble-adapter-desc">@BleAdvParser.GetAddressTypeDisplay(dev.AddressType)</span>
+                </div>
+
+                <div class="ls-ble-topbar-right">
+                    @if (!string.IsNullOrEmpty(_copyToast))
+                    {
+                        <span class="ls-ble-toast ls-mono">@_copyToast</span>
+                    }
+                    <button type="button"
+                            class="ls-pill-toggle @(_frozen is not null ? "is-active" : string.Empty)"
+                            title="冻结当前广播快照方便逐字节对照"
+                            @onclick="() => ToggleFreeze(dev)">
+                        @(_frozen is not null ? "已冻结" : "冻结刷新")
+                    </button>
+                </div>
+            </header>
+
+            <div class="ls-ble-adv-modal-body">
+                <!-- 关键信息摘要卡（对标 nRF Connect） -->
+                <div class="ls-ble-adv-kpi-grid">
+                    <div class="ls-ble-adv-kpi">
+                        <span class="ls-ble-adv-kpi-label">信号强度 (RSSI)</span>
+                        <strong class="ls-mono">@dev.Rssi dBm</strong>
+                    </div>
+                    <div class="ls-ble-adv-kpi">
+                        <span class="ls-ble-adv-kpi-label">广播类型</span>
+                        <strong>@BleAdvParser.GetPacketTypeDisplay(dev.LastAdvPacketType)</strong>
+                    </div>
+                    <div class="ls-ble-adv-kpi">
+                        <span class="ls-ble-adv-kpi-label">连接能力</span>
+                        <strong>@(dev.IsConnectable ? "可连接 (Connectable)" : "仅广播 (Non-connectable)")</strong>
+                    </div>
+                    <div class="ls-ble-adv-kpi">
+                        <span class="ls-ble-adv-kpi-label">估算广播间隔</span>
+                        <strong class="ls-mono">@(dev.EstimatedAdvIntervalMs.HasValue ? $"~{dev.EstimatedAdvIntervalMs.Value:0} ms" : "采样中…")</strong>
+                    </div>
+                    <div class="ls-ble-adv-kpi">
+                        <span class="ls-ble-adv-kpi-label">发射功率 (TxPower)</span>
+                        <strong class="ls-mono">@(dev.TxPowerLevel.HasValue ? $"{dev.TxPowerLevel.Value:+#;-#;0} dBm" : "未广播")</strong>
+                    </div>
+                    <div class="ls-ble-adv-kpi">
+                        <span class="ls-ble-adv-kpi-label">已捕获包数</span>
+                        <strong class="ls-mono">@dev.PacketCount 包</strong>
+                    </div>
+                </div>
+
+                <!-- 主广播帧 ADV LKV 表格 -->
+                <section class="ls-ble-lkv-section">
+                    <div class="ls-ble-lkv-head">
+                        <h4>主广播帧（ADV） · @advRawBytes.Length 字节</h4>
+                        @if (!string.IsNullOrEmpty(advRawHex))
+                        {
+                            <button type="button"
+                                    class="ls-ble-mini-btn"
+                                    @onclick="() => CopyTextAsync(advRawHex, CopyLabelAdv)">
+                                复制完整 HEX
+                            </button>
+                        }
+                    </div>
+                    @if (!string.IsNullOrEmpty(advRawHex))
+                    {
+                        <div class="ls-ble-raw-hex-box ls-mono">@advRawHex</div>
+                        <table class="ls-ble-lkv-table">
+                            <thead>
+                                <tr>
+                                    <th class="col-len">Len</th>
+                                    <th class="col-key">Key / Type</th>
+                                    <th class="col-val">Value (HEX)</th>
+                                    <th class="col-note">字段类型与注释</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var r in advRows)
+                                {
+                                    var valCopy = r.ValueHex;
+                                    <tr>
+                                        <td class="ls-mono col-len">0x@(r.Length.ToString("X2"))<small>(@r.Length)</small></td>
+                                        <td class="ls-mono col-key">@r.TypeHex</td>
+                                        <td class="ls-mono col-val" title="点击复制该段 Value HEX" @onclick="() => CopyTextAsync(valCopy, CopyLabelAdv)">
+                                            @(string.IsNullOrEmpty(r.ValueHex) ? "(空)" : r.ValueHex)
+                                        </td>
+                                        <td class="col-note">
+                                            <strong>@r.TypeName</strong>
+                                            <div class="ls-ble-lkv-anno">@r.Annotation</div>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                    else
+                    {
+                        <div class="ls-ble-lkv-empty">暂未捕获到主广播 AD 结构段。</div>
+                    }
+                </section>
+
+                <!-- 扫描响应帧 SCAN_RSP LKV 表格 -->
+                @if (scanRspRows.Count > 0)
+                {
+                    <section class="ls-ble-lkv-section">
+                        <div class="ls-ble-lkv-head">
+                            <h4>扫描响应帧（SCAN_RSP） · @scanRspBytes.Length 字节</h4>
+                            <button type="button"
+                                    class="ls-ble-mini-btn"
+                                    @onclick="() => CopyTextAsync(scanRspHex, CopyLabelAdv)">
+                                复制完整 HEX
+                            </button>
+                        </div>
+                        <div class="ls-ble-raw-hex-box ls-mono">@scanRspHex</div>
+                        <table class="ls-ble-lkv-table">
+                            <thead>
+                                <tr>
+                                    <th class="col-len">Len</th>
+                                    <th class="col-key">Key / Type</th>
+                                    <th class="col-val">Value (HEX)</th>
+                                    <th class="col-note">字段类型与注释</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var r in scanRspRows)
+                                {
+                                    var valCopy = r.ValueHex;
+                                    <tr>
+                                        <td class="ls-mono col-len">0x@(r.Length.ToString("X2"))<small>(@r.Length)</small></td>
+                                        <td class="ls-mono col-key">@r.TypeHex</td>
+                                        <td class="ls-mono col-val" title="点击复制该段 Value HEX" @onclick="() => CopyTextAsync(valCopy, CopyLabelAdv)">
+                                            @(string.IsNullOrEmpty(r.ValueHex) ? "(空)" : r.ValueHex)
+                                        </td>
+                                        <td class="col-note">
+                                            <strong>@r.TypeName</strong>
+                                            <div class="ls-ble-lkv-anno">@r.Annotation</div>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </section>
+                }
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private const string CopyLabelMac = "MAC";
+    private const string CopyLabelAdv = "广播数据";
+
+    [Parameter]
+    public ulong DeviceAddress { get; set; }
+
+    [Inject]
+    private BleSessionHub Hub { get; set; } = default!;
+
+    [Inject]
+    private WorkbenchSettings Settings { get; set; } = default!;
+
+    [Inject]
+    private IJSRuntime JS { get; set; } = default!;
+
+    private BleScannedDeviceItem? _frozen;
+    private string? _copyToast;
+    private CancellationTokenSource? _toastCts;
+    private bool _disposed;
+
+    protected override void OnInitialized()
+    {
+        Settings.Changed += HandleChanged;
+        Hub.ScanListChanged += HandleScanChanged;
+    }
+
+    private void HandleChanged()
+    {
+        if (!_disposed)
+        {
+            _ = InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void HandleScanChanged()
+    {
+        if (!_disposed && _frozen is null)
+        {
+            _ = InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void ToggleFreeze(BleScannedDeviceItem current)
+    {
+        _frozen = _frozen is null ? current : null;
+    }
+
+    private async Task CopyTextAsync(string text, string label)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);
+            _copyToast = $"已复制 {label}";
+            _toastCts?.Cancel();
+            _toastCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            _toastCts = cts;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(1600, cts.Token);
+                    if (!_disposed)
+                    {
+                        _copyToast = null;
+                        await InvokeAsync(StateHasChanged);
+                    }
+                }
+                catch (TaskCanceledException)
+                {
+                }
+            });
+        }
+        catch
+        {
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Settings.Changed -= HandleChanged;
+        Hub.ScanListChanged -= HandleScanChanged;
+        _toastCts?.Cancel();
+        _toastCts?.Dispose();
+    }
+}

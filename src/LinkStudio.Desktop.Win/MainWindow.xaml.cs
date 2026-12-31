@@ -4,9 +4,11 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shell;
 using LinkStudio.Core;
+using LinkStudio.Core.Ble;
 using LinkStudio.Core.Services;
 using LinkStudio.Core.Services.Interfaces;
 using LinkStudio.Core.Workspaces;
+using LinkStudio.Desktop.Win.Ble;
 using LinkStudio.Desktop.Win.Services;
 using LinkStudio.UI.Services;
 using LinkStudio.UI.State;
@@ -22,6 +24,8 @@ public partial class MainWindow : Window
     private readonly IFilterWindowService _filterWindowService;
     private readonly IPresetWindowService _presetWindowService;
     private readonly IDetachedWindowService _detachedWindowService;
+    private readonly IBleWindowService _bleWindowService;
+    private readonly BleSessionHub _bleSessionHub;
     private readonly WindowsDeviceChangeMonitor _deviceChangeMonitor;
     private readonly WindowsAppUpdateService _appUpdateService;
     private readonly WorkbenchSettings _workbenchSettings;
@@ -46,6 +50,9 @@ public partial class MainWindow : Window
         serviceCollection.AddSingleton<IFilterWindowService, WindowsFilterWindowService>();
         serviceCollection.AddSingleton<IPresetWindowService, WindowsPresetWindowService>();
         serviceCollection.AddSingleton<IDetachedWindowService, WindowsDetachedWindowService>();
+        serviceCollection.AddSingleton<IBleBackend, WinRtBleBackend>();
+        serviceCollection.AddSingleton<BleSessionHub>();
+        serviceCollection.AddSingleton<IBleWindowService, WindowsBleWindowService>();
         serviceCollection.AddSingleton<IDeviceChangeMonitor>(_deviceChangeMonitor);
         serviceCollection.AddSingleton<IAppUpdateService>(_appUpdateService);
         serviceCollection.AddSingleton<IAppsSettingsService>(_ => new AppsSettingsService());
@@ -59,6 +66,8 @@ public partial class MainWindow : Window
         _filterWindowService = serviceProvider.GetRequiredService<IFilterWindowService>();
         _presetWindowService = serviceProvider.GetRequiredService<IPresetWindowService>();
         _detachedWindowService = serviceProvider.GetRequiredService<IDetachedWindowService>();
+        _bleWindowService = serviceProvider.GetRequiredService<IBleWindowService>();
+        _bleSessionHub = serviceProvider.GetRequiredService<BleSessionHub>();
         _workbenchSettings = serviceProvider.GetRequiredService<WorkbenchSettings>();
         _settingsService = serviceProvider.GetRequiredService<IAppsSettingsService>();
         _sessionHub = serviceProvider.GetRequiredService<TerminalSessionHub>();
@@ -101,11 +110,13 @@ public partial class MainWindow : Window
             _filterWindowService.Close();
             _presetWindowService.Close();
             _detachedWindowService.CloseAll();
+            _bleWindowService.Close();
             _deviceChangeMonitor.Dispose();
             _appUpdateService.Dispose();
             _ = _workspaceState.FlushPendingSavesAsync();
             _ = _sessionHub.CloseActiveDeviceAsync();
             _ = _workspaceChannels.DisposeAsync();
+            _ = _bleSessionHub.DisposeAsync();
         };
     }
 

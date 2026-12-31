@@ -1,0 +1,26 @@
+@using LinkStudio.UI.Components
+@implements IDisposable
+
+<div class="ls-app-shell ls-ble-window" data-theme="@Settings.GetThemeKey()">
+    <BleView IsDetachedWindow="true" />
+</div>
+
+@code {
+    [Inject]
+    private WorkbenchSettings Settings { get; set; } = default!;
+
+    protected override void OnInitialized()
+    {
+        Settings.Changed += HandleSettingsChanged;
+    }
+
+    private void HandleSettingsChanged()
+    {
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        Settings.Changed -= HandleSettingsChanged;
+    }
+}

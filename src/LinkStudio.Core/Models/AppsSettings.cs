@@ -41,6 +41,11 @@ namespace LinkStudio.Core.Models
         public HidConfig Hid { get; set; } = new();
 
         /// <summary>
+        /// 蓝牙 BLE 调试工作台配置（窗口弹出偏好、收藏与置顶设备）。
+        /// </summary>
+        public BleConfig Ble { get; set; } = new();
+
+        /// <summary>
         /// 预设发送项集合。
         /// </summary>
         public List<SendPresetConfig> SendPreset { get; set; } = new();
@@ -210,6 +215,7 @@ namespace LinkStudio.Core.Models
         public bool WindowMaximized { get; set; }
         public WindowBoundsConfig? PresetWindowBounds { get; set; }
         public WindowBoundsConfig? FilterWindowBounds { get; set; }
+        public WindowBoundsConfig? BleWindowBounds { get; set; }
         public string LastTerminalMode { get; set; } = "Serial";
     }
 
@@ -267,6 +273,27 @@ namespace LinkStudio.Core.Models
         public string ReportIdHex { get; set; } = "00";
         public bool TrimTrailingZeros { get; set; }
         public bool AutoReconnect { get; set; } = true;
+    }
+
+    /// <summary>
+    /// 蓝牙 BLE 调试工作台持久化配置。
+    /// </summary>
+    public class BleConfig
+    {
+        public bool PopoutPreferred { get; set; }
+        public List<BleFavoriteDeviceConfig> Favorites { get; set; } = new();
+        public List<string> PinnedAddresses { get; set; } = new();
+    }
+
+    /// <summary>
+    /// 已收藏的 BLE 设备条目（支持按 MAC 或按设备名匹配，兼容安卓/iOS 随机 MAC 设备）。
+    /// </summary>
+    public class BleFavoriteDeviceConfig
+    {
+        public string Address { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public bool IsPinned { get; set; }
+        public bool MatchByName { get; set; }
     }
 
     /// <summary>

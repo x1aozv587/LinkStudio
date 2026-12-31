@@ -1,4 +1,5 @@
 using LinkStudio.Core;
+using LinkStudio.Core.Ble;
 using LinkStudio.Core.Models;
 using LinkStudio.Core.Services;
 using LinkStudio.Core.Services.Interfaces;
@@ -16,6 +17,9 @@ builder.Services.AddSingleton<IFilePickerService, UnsupportedFilePickerService>(
 builder.Services.AddSingleton<IFilterWindowService, UnsupportedFilterWindowService>();
 builder.Services.AddSingleton<IPresetWindowService, UnsupportedPresetWindowService>();
 builder.Services.AddSingleton<IDetachedWindowService, UnsupportedDetachedWindowService>();
+builder.Services.AddSingleton<IBleBackend, NullBleBackend>();
+builder.Services.AddSingleton<BleSessionHub>();
+builder.Services.AddSingleton<IBleWindowService, UnsupportedBleWindowService>();
 builder.Services.AddSingleton<IDeviceChangeMonitor, UnsupportedDeviceChangeMonitor>();
 builder.Services.AddSingleton<IAppUpdateService, ServerAppUpdateService>();
 builder.Services.AddSingleton<IAppsSettingsService>(_ => new AppsSettingsService());
@@ -206,4 +210,33 @@ internal sealed class ServerAppUpdateService : IAppUpdateService
     public Task ApplyUpdateAndRestartAsync() => Task.CompletedTask;
 
     public void OpenReleasePage(bool openListPage = false) { }
+}
+
+internal sealed class UnsupportedBleWindowService : IBleWindowService
+{
+    public bool IsSupported => false;
+
+    public bool IsOpen => false;
+
+    public event Action? Changed
+    {
+        add { }
+        remove { }
+    }
+
+    public event Action? DockedToMain
+    {
+        add { }
+        remove { }
+    }
+
+    public void OpenOrActivate() { }
+
+    public void OpenAdvInspector(ulong address, string displayTitle) { }
+
+    public void OpenPacketInspector(long logId) { }
+
+    public void DockToMain() { }
+
+    public void Close() { }
 }
